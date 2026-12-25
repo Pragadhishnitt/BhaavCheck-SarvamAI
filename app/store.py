@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
-import psycopg
+from psycopg_pool import ConnectionPool
 from psycopg.rows import dict_row
 
 from app import lab
@@ -18,15 +18,27 @@ REMOTE = os.getenv("STUDIO_BACKEND", "local") == "supabase"
 BUCKET = "bhaavcheck-private"
 
 
+# Open sockets only on the first hosted operation, never during offline tests.
+pool = ConnectionPool(
+    os.getenv("DATABASE_URL", ""),
+    kwargs={"row_factory": dict_row, "sslmode": "require", "connect_timeout": 8},
+    min_size=0,
+    max_size=4,
+    timeout=15,
+    open=False,
+    check=ConnectionPool.check_connection,
+)
+
+
 @contextmanager
 def connection():
     if REMOTE:
-        db = psycopg.connect(
-            os.environ["DATABASE_URL"],
-            row_factory=dict_row,
-            sslmode="require",
-            connect_timeout=8,
-        )
+        if not os.getenv("DATABASE_URL"):
+            raise RuntimeError("Missing DATABASE_URL")
+        pool.open()
+        with pool.connection() as db:
+            yield db
+        return
     else:
         HOME.mkdir(exist_ok=True, parents=True)
         db = sqlite3.connect(HOME / "studio.sqlite3", timeout=10)
