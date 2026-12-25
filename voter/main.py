@@ -238,7 +238,7 @@ def view(run, ctx):
             stage="check",
             number=index + 1,
             checks=len(assigned),
-            question=item.question,
+            question=b.english_question(item.question),
             kind=item.kind,
             **({"credit": "fleurs"} if item.fleurs else {}),
             **common,
@@ -470,3 +470,68 @@ def gateway(request: Request, body: dict):
         raw, _ = b.recording(data["audio"])
         return Response(raw, media_type="audio/wav")
     return data
+
+
+@app.get("/language-review")
+def listening_page():
+    return FileResponse(UI / "listening.html")
+
+
+@app.get("/language-review.js")
+def listening_script():
+    return FileResponse(UI / "listening.js")
+
+
+@app.post("/api/language-review")
+def listening_gateway(request: Request, body: dict):
+    """Only this gateway can acknowledge delivery after the signed object is read."""
+    import hashlib
+    import httpx
+    import re
+
+    binding = os.getenv("REVIEW_URL")
+    key = os.getenv("VOTER_SECRET", "")
+    token = request.headers.get("x-invitation", "")
+    if (
+        not binding
+        or len(key) < 32
+        or request.url.hostname != os.getenv("VOTER_HOST")
+        or os.getenv("VOTER_DB_ROTATED") != "yes"
+        or not re.fullmatch(r"[a-zA-Z0-9_-]{43}", token)
+        or body.get("operation") not in ("state", "audio", "answer")
+    ):
+        raise HTTPException(403, "Review unavailable.")
+    b.limit(request, b.fingerprint(token), "review")
+
+    def call(payload):
+        result = httpx.post(
+            binding.rstrip("/") + "/listening",
+            json=payload,
+            timeout=12,
+            headers={
+                "X-Invitation": token,
+                "X-Service": hashlib.sha256(("listening:" + key).encode()).hexdigest(),
+            },
+        )
+        if not result.is_success:
+            raise HTTPException(result.status_code, "Review unavailable.")
+        return result.json()
+
+    data = call(body)
+    if body["operation"] == "audio":
+        raw, _ = b.recording(data["audio"])
+        if hashlib.sha256(raw).hexdigest() != data["sha256"]:
+            raise HTTPException(503, "Audio unavailable.")
+        call({"operation": "delivered", "position": body["position"]})
+        return Response(raw, media_type="audio/wav")
+    if data.get("done"):
+        return {"done": True}
+    name, native = b.LANGUAGES[data["language"]]
+    return dict(
+        language=data["language"],
+        name=name,
+        native=native,
+        question=b.english_question(data["question"]),
+        position=data["position"],
+        total=data["total"],
+    )

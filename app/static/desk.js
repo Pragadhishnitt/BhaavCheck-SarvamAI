@@ -36,6 +36,7 @@ $('#prism').onclick=async()=>{
 }
 for(const b of document.querySelectorAll('#deskTabs button'))b.onclick=()=>{
  checkRecorder.pause()
+ if(['listeningPanel','launchPanel'].includes(b.dataset.panel))listeningDesk.refresh()
  for(const el of document.querySelectorAll('#deskTabs button')){
   $('#'+el.dataset.panel).hidden=el!==b
   el.classList.toggle('selected',el===b)
@@ -47,6 +48,7 @@ async function refreshDesk(id=$('#sources').value){
  $('#sources').replaceChildren(...desk.sources.map(s=>new Option(s.original.slice(0,80),s.id)))
  if(desk.sources.some(s=>s.id===id))$('#sources').value=id
  displayGroup();assignment();releasePool()
+ if(!$('#listeningPanel').hidden||!$('#launchPanel').hidden)listeningDesk.refresh()
  $('#inviteHistory').replaceChildren()
  for(const inv of desk.invites){
   const box=node('div','','panel stack'),expired=inv.revoked||inv.expires*1000<Date.now()
@@ -183,6 +185,7 @@ function releasePool(){
   $('#roundSize').value=draft?.size||String(saved?.per_listener||12)
   setupChecks(saved,lang,draft)
  }
+ listeningDesk.choiceForPilot()
  if(draft&&scenes.has(draft.pool))$('#releasePool').value=draft.pool
  $('#savedRelease').textContent=!saved?'No round saved yet.':saved.invalid?'Previous selection needs review.':
   'Last saved · '+saved.round_size+' per listener from '+saved.pool_size+' clips · '+new Date(saved.updated_at).toLocaleString()
@@ -238,6 +241,12 @@ function editorChanged(){
 }
 // Keep provenance attached to the imported file. A retake is a new recording.
 const sourcedFiles=new WeakMap()
+// Preserve the exact source text for offline review matching and backups.
+function englishQuestion(text=''){
+ const split=text.indexOf(' · ')
+ if(split<0||!/[\u0900-\u0dff]/u.test(text.slice(0,split)))return text
+ return text.slice(split+3).trim()||text
+}
 function addQuestion(item={}){
  const index=cards().length+1
  const card=node('details','','checkCard'),heading=node('summary'),body=node('div','','stack')
@@ -247,9 +256,9 @@ function addQuestion(item={}){
  line.rows=4;line.maxLength=1000;line.value=item.line||''
  const sourceNote=node('p','','draftNote')
  script.append(line);body.append(sourceNote,script,checkRecorder.mount(card,index,update))
- if(item.fleurs)sourcedFiles.set(item.wav,{fleurs:item.fleurs,review:item.review})
- const prompt=node('label','Question for listeners'),question=node('textarea','','prompt')
- question.rows=3;question.maxLength=160;question.value=item.question||''
+ if(item.fleurs)sourcedFiles.set(item.wav,{fleurs:item.fleurs,review:item.review,question:item.question})
+ const prompt=node('label','Question for listeners · English'),question=node('textarea','','prompt')
+ question.rows=2;question.maxLength=160;question.lang='en';question.value=englishQuestion(item.question)
  prompt.append(question);body.append(prompt)
  const format=node('label','Answer format'),kind=node('select','','answerKind')
  kind.add(new Option('Number','number'));kind.add(new Option('Time','time'))
@@ -270,7 +279,7 @@ function addQuestion(item={}){
  function update(){
   const file=checkRecorder.file(card)
   const source=sourcedFiles.get(file)
-  const matched=source?.review&&source.review.question===question.value.trim()&&
+  const matched=source?.review&&englishQuestion(source.review.question)===question.value.trim()&&
     kind.value==='number'&&comparable(source.review.answer)===comparable(answer.value)
   sourceNote.hidden=!source
   sourceNote.textContent=source?'Google FLEURS · CC BY 4.0 · '+(matched?'Review matched':'Needs a matching listening review'):''
@@ -456,8 +465,9 @@ async function readCheck(card,index,draft=false){
  const source=sourcedFiles.get(file)
  if(source){
   check.fleurs=source.fleurs
+  if(question===englishQuestion(source.question))check.question=source.question
   if(!draft){
-   if(!source.review||kind!=='number'||source.review.question!==question||comparable(source.review.answer)!==comparable(answer))
+   if(!source.review||kind!=='number'||source.review.question!==check.question||comparable(source.review.answer)!==comparable(answer))
     throw Error('Question '+(index+1)+' needs a matching FLEURS listening review.')
    check.review=source.review
   }
@@ -489,11 +499,12 @@ $('#release').onclick=async()=>{
  controls.inert=true
  save.disabled=true
  try{
-  const checks=reuse_checks?null:await Promise.all(cards().map((card,i)=>readCheck(card,i)))
+  const listening_id=$('#hostedChecks').checked?$('#hostedChecks').value:undefined
+  const checks=reuse_checks||listening_id?null:await Promise.all(cards().map((card,i)=>readCheck(card,i)))
   if(!confirm('Replace the private '+language+' selection? Each listener gets two checks and '+size+' of '+ids.length+' clips.'))return
   save.textContent='Saving privately…'
-  await api('release',{language,per_listener,reuse_checks,checks,ids,human_reviewed:true,scene})
-  if(!reuse_checks){
+  await api('release',{language,listening_id,per_listener,reuse_checks,checks,ids,human_reviewed:true,scene})
+  if(!reuse_checks&&!listening_id){
    cards().forEach(checkRecorder.dispose)
    $('#questions').replaceChildren()
    editLanguage=''

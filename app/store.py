@@ -56,6 +56,11 @@ def connection():
             for name in ("002_voting.sql", "003_research.sql"):
                 sql = (lab.ROOT / "migrations" / name).read_text()
                 db.executescript(sql.split("ALTER TABLE")[0] + "COMMIT;")
+        if not db.execute(
+            "select 1 from sqlite_master where name='listening_banks'"
+        ).fetchone():
+            sql = (lab.ROOT / "migrations/004_listening_reviews.sql").read_text()
+            db.executescript(sql.split("ALTER TABLE")[0] + "COMMIT;")
     try:
         with db:
             yield db

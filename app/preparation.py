@@ -468,6 +468,7 @@ class Manifest(BaseModel, extra="forbid"):
     language: str
     checks: list[CheckUpload] | None = Field(default=None, min_length=4, max_length=8)
     reuse_checks: StrictBool = False
+    listening_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     ids: list[str]
     human_reviewed: StrictBool
     scene: str | None = None
@@ -475,6 +476,11 @@ class Manifest(BaseModel, extra="forbid"):
 
 
 def prepare_checks(data):
+    if data.listening_id:
+        from app.listening import approved_checks
+
+        require(not data.reuse_checks and data.checks is None)
+        return approved_checks(data.language, data.listening_id), []
     if data.reuse_checks:
         require(data.checks is None)
         saved = one(

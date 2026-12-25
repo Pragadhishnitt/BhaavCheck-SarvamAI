@@ -103,6 +103,7 @@ async function start(session){
  try{await load()}catch(err){$('#loading').textContent='Unable to load recordings. Reload to retry.';throw err}
  $('#loading').hidden=$('#login').hidden=true
  $('#work').hidden=$('nav').hidden=$('#logout').hidden=false
+ if(/^#listening-[a-z]{2}$/.test(location.hash))return listeningDesk.openInvitation()
  show(location.pathname.startsWith('/scene/')?'scenes':location.pathname==='/results'?'results':clips.length?'library':'new')
 }
 $('#login').onsubmit=async e=>{

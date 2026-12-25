@@ -7,7 +7,16 @@ from threading import Lock
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from app import lab, local_takes, store, studio, research, preparation, scenes
+from app import (
+    listening,
+    lab,
+    local_takes,
+    store,
+    studio,
+    research,
+    preparation,
+    scenes,
+)
 
 router = APIRouter(prefix="/api/admin")
 attempts = defaultdict(deque)
@@ -171,6 +180,7 @@ def active(cid: str, active: bool):
     return {}
 
 
+private.include_router(listening.router)
 private.include_router(scenes.router)
 private.include_router(preparation.router)
 private.include_router(research.router)

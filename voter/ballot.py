@@ -42,6 +42,14 @@ Identifier = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 AnswerKind = Literal["number", "time"]
 
 
+def english_question(text: str) -> str:
+    """Read the English part of older bilingual sheets without changing the bank."""
+    native, _, english = text.partition(" · ")
+    if english.strip() and re.search(r"[\u0900-\u0dff]", native):
+        return english.strip()
+    return text
+
+
 def normalize_answer(value: str, kind: AnswerKind) -> str:
     """Compare exact whole numbers or clock minutes across decimal scripts."""
     text = "".join(

@@ -192,3 +192,16 @@ th{position:sticky;top:0;background:#f5f3ee;color:#525167}
 .checkCard .promptLine{min-height:96px;font-size:19px;line-height:1.7;color:var(--ink);margin:0}
 #checkEditor input[type=file]{display:block;max-width:100%;margin-top:8px}
 @media(max-width:520px){.checkCard .stack{grid-template-columns:1fr}}
+#listeningList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:14px;align-items:start;margin:16px 0}
+.listenRow{margin:0;min-width:0;overflow-wrap:anywhere}
+.listenRow.highlight{border-color:var(--fire);box-shadow:0 0 0 2px #c4481d20}
+.listenRow .between{flex-wrap:wrap;gap:8px}
+.listenRow h3{margin:0;font-size:19px;letter-spacing:-.4px}
+.listenRow .tools{gap:8px}
+.listenRow .tools button{min-height:42px;padding:9px 12px}
+.listenRow .tools button.link{color:#944121}
+.listenRow .listenDetails{margin:12px 0 0;border-top:1px solid var(--line);padding:12px 0 0}
+.listenDetails summary{font-size:14px}
+.listenItem{margin-top:16px;line-height:1.6}
+.reviewNote{border-left:3px solid #efad77;padding-left:10px;white-space:pre-wrap}
+#listeningCount{color:var(--green);font-weight:680}

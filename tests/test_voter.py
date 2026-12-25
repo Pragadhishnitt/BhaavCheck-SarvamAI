@@ -885,3 +885,153 @@ def test_credit_exposes_no_source_identifiers(study, monkeypatch):
         term not in json.dumps(state) for term in [".wav", "sha256", "ta_in", "review"]
     )
     assert "creativecommons.org/licenses/by/4.0/" in c.get("/vote").text
+
+
+def test_temporary_language_link(study, monkeypatch, tmp_path):
+    """Isolated owner -> gateway -> private service -> owner. No hosted writes."""
+    from app import listening, preparation, store, lab
+    from review import main as review_service
+    from fastapi import HTTPException
+    import base64, hashlib
+
+    @contextmanager
+    def isolated():
+        with b.transaction() as run:
+            yield run
+
+    monkeypatch.setattr(store, "connection", isolated)
+    monkeypatch.setattr(store, "execute", lambda run, sql, *a: run(sql, *a))
+    monkeypatch.setattr(store, "REMOTE", True)
+    objects = {}
+    monkeypatch.setattr(store, "put", lambda key, raw: objects.update({key: raw}))
+    monkeypatch.setenv("SESSION_SECRET", "test-owner" * 5)
+    monkeypatch.setenv("REVIEW_URL", "https://internal.invalid")
+    monkeypatch.delenv("REVIEW_ENABLED", raising=False)
+    monkeypatch.setattr(review_service, "transaction", b.transaction)
+    monkeypatch.setattr(review_service, "time", lambda: study[0])
+    monkeypatch.setattr(b, "recording", lambda key: (objects[key], 1))
+    checks = []
+    for i in range(4):
+        raw = lab.placeholder(i)
+        checks.append(
+            dict(
+                kind="number",
+                question=f"कितने? · Question {i}",
+                answer=str(i + 12),
+                recording=base64.b64encode(raw).decode(),
+                fleurs=dict(
+                    locale="hi_in",
+                    file=f"{i}.wav",
+                    sha256=hashlib.sha256(raw).hexdigest(),
+                ),
+            )
+        )
+    source = tmp_path / "sheet.json"
+    source.write_text(
+        json.dumps(
+            dict(format="bhaavcheck-audio-draft-v2", language="hi", checks=checks)
+        )
+    )
+    assert listening.stage(source) == listening.stage(source)
+    assert len(objects) == 4
+    private = TestClient(review_service.app)
+    assert private.post("/listening", json={"operation": "state"}).status_code == 403
+
+    def relay(url, json, headers, timeout):
+        assert url == "https://internal.invalid/listening"
+        return private.post("/listening", json=json, headers=headers)
+
+    monkeypatch.setattr(httpx, "post", relay)
+    c = browser()
+
+    def fetch(action, **payload):
+        return c.post(
+            "/api/language-review",
+            json={"operation": action, **payload},
+            headers={"x-invitation": token},
+        )
+
+    def new():
+        identifier = listening.create("hi")["id"]
+        link = listening.copy_link(identifier)["link"]
+        assert link.startswith("https://testserver/language-review#invite=")
+        return identifier, link.split("#invite=")[1]
+
+    identifier, token = new()
+    assert token not in json.dumps(listening.dashboard())
+    with pytest.raises(HTTPException):
+        listening.create("hi")
+    assert fetch("delivered", position=0).status_code == 403
+    assert fetch("audio", position=3).status_code == 409
+    assert fetch("answer", position=0, clear=True, answer="12").status_code == 425
+    assert fetch("audio", position=0).content in objects.values()
+    assert fetch("answer", position=0, clear=True, answer="12").status_code == 425
+    study[0] += 10
+    assert fetch("answer", position=0, clear=False, note=" ").status_code == 422
+    assert fetch("answer", position=0, clear=True, answer="twelve").status_code == 422
+    assert fetch("answer", position=0, clear=False, note="unclear").is_success
+    assert fetch("state").json()["position"] == 1
+    assert fetch("answer", position=0, clear=True, answer="12").status_code == 409
+    assert listening.list_banks()[0]["history"][0]["items"][0]["note"] == "unclear"
+    listening.revoke(identifier)
+    assert fetch("state").status_code == 403
+    identifier, token = new()
+    with b.transaction() as run:
+        run("update listening_links set created_at=1,expires=2 where id=?", identifier)
+    assert fetch("state").status_code == 403
+    identifier, token = new()
+    manifest = preparation.Manifest(
+        language="hi", ids=ROUNDS, human_reviewed=True, listening_id=identifier
+    )
+    with pytest.raises(HTTPException):
+        preparation.prepare_checks(manifest)
+    for i in range(4):
+        state = fetch("state").json()
+        assert state["language"] == "hi" and state["position"] == i
+        assert state["question"] == f"Question {i}"
+        assert set(state) == {
+            "language",
+            "name",
+            "native",
+            "question",
+            "position",
+            "total",
+        }
+        assert fetch("audio", position=i).is_success
+        study[0] += 10
+        result = fetch(
+            "answer",
+            position=i,
+            answer=str(i + 12).translate(str.maketrans("0123456789", "०१२३४५६७८९")),
+            clear=True,
+        )
+        assert result.is_success
+    assert result.json() == {"done": True}
+    assert (
+        fetch("state").status_code == 410
+        and fetch("audio", position=3).status_code == 410
+    )
+    assert fetch("answer", position=3, answer="15", clear=True).status_code == 410
+    with pytest.raises(HTTPException):
+        listening.copy_link(identifier)
+    with pytest.raises(HTTPException):
+        listening.approved_checks("ml", identifier)
+    assert listening.list_banks()[0]["history"][0]["status"] == "verified"
+    picked, uploads = preparation.prepare_checks(manifest)
+    assert (
+        len(picked) == 4 and not uploads and all(q.recording in objects for q in picked)
+    )
+    with b.transaction() as run:
+        assert run("select count(*) as n from votes").fetchone()["n"] == 0
+
+
+def test_english_check_question_preserves_original_bank(study, monkeypatch):
+    config = json.loads(os.environ["TA_STUDY"])
+    for item in config["checks"]:
+        item["question"] = "எத்தனை? · " + item["question"]
+    monkeypatch.setenv("TA_STUDY", json.dumps(config))
+    state = start(browser()).json()
+    assert state["question"] in {item["question"] for item in CHECKS}
+    assert b.english_question("At home · how many?") == "At home · how many?"
+    assert b.english_question("எத்தனை? · How many?") == "How many?"
+    assert json.loads(os.environ["TA_STUDY"]) == config

@@ -164,10 +164,7 @@ async function show(data) {
       autocomplete:'off',spellcheck:false,enterKeyHint:'done'});
     if (clock) input.step = '60';
     else Object.assign(input,{inputMode:'numeric',maxLength:9,pattern:/\p{Nd}{1,9}/u.source});
-    const native = document.createElement('span');
-    native.lang = lang === 'od' ? 'or' : lang;
-    native.textContent = checkHints[lang][clock ? 1 : 0];
-    label.append(native, clock ? ' · Enter the time' : ' · Enter digits only', input);
+    label.append(clock ? 'Enter the time' : 'Enter digits only', input);
     options.append(label);
   } else {
     const labels = ['Happy','Sad','Angry','Fear','Neutral','Can’t tell'];

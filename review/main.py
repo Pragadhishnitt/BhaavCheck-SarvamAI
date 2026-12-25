@@ -117,3 +117,105 @@ def check(action: Action, x_invitation: str = Header(""), x_service: str = Heade
         raise HTTPException(403)
     with transaction() as run:
         return review(run, hashlib.sha256(x_invitation.encode()).hexdigest(), action)
+
+
+class ListeningAction(BaseModel, extra="forbid", strict=True):
+    operation: Literal["state", "audio", "delivered", "answer"]
+    position: int = Field(default=-1, ge=-1, le=7)
+    answer: str = Field(default="", max_length=9)
+    clear: bool | None = None
+    note: str = Field(default="", max_length=300)
+
+
+def listening(run, digest, action):
+    """Serialize final submissions, revocations and retries for one invitation."""
+    import json
+    import unicodedata
+
+    link = run(
+        """select id,bank from listening_links where digest=? and expires>?
+                and not revoked for update""",
+        digest,
+        time(),
+    ).fetchone()
+    if not link:
+        raise HTTPException(403)
+    row = run(
+        """select position,delivered_at from listening_answers
+               where invitation=? and decided_at is null order by position limit 1""",
+        link["id"],
+    ).fetchone()
+    if not row:
+        raise HTTPException(410)
+    position = row["position"]
+    if action.operation != "state" and position != action.position:
+        raise HTTPException(409)
+    bank = run(
+        "select language,prompts from listening_banks where id=?", link["bank"]
+    ).fetchone()
+    prompts = json.loads(bank["prompts"])
+    item = prompts[position]
+
+    def current(n):
+        return dict(
+            language=bank["language"],
+            position=n,
+            total=len(prompts),
+            question=prompts[n]["question"],
+        )
+
+    if action.operation == "state":
+        return current(position)
+    if action.operation == "audio":
+        return {"audio": item["recording"], "sha256": item["sha256"]}
+    if action.operation == "delivered":
+        run(
+            """update listening_answers set delivered_at=coalesce(delivered_at,?)
+               where invitation=? and position=? and decided_at is null""",
+            time(),
+            link["id"],
+            position,
+        )
+        return {"ready": True}
+    if (
+        row["delivered_at"] is None
+        or time() - row["delivered_at"] < item["duration"] * 0.95
+    ):
+        raise HTTPException(425)
+    text = action.answer.strip()
+    if (
+        action.clear is None
+        or (action.clear and not text)
+        or (not action.clear and not action.note.strip())
+    ):
+        raise HTTPException(422)
+    if text and not text.isdecimal():
+        raise HTTPException(422)
+    answer = (
+        str(int("".join(str(unicodedata.decimal(c)) for c in text))) if text else None
+    )
+    if not run(
+        """update listening_answers set answer=?,clear=?,note=?,decided_at=?
+             where invitation=? and position=? and decided_at is null""",
+        answer,
+        action.clear,
+        action.note.strip(),
+        time(),
+        link["id"],
+        position,
+    ).rowcount:
+        raise HTTPException(409)
+    return {"done": True} if position + 1 == len(prompts) else current(position + 1)
+
+
+@app.post("/listening")
+def listening_endpoint(
+    action: ListeningAction, x_invitation: str = Header(""), x_service: str = Header("")
+):
+    key = os.getenv("VOTER_SECRET", "")
+    if len(key) < 32 or not secrets.compare_digest(
+        x_service, hashlib.sha256(("listening:" + key).encode()).hexdigest()
+    ):
+        raise HTTPException(403)
+    with transaction() as run:
+        return listening(run, hashlib.sha256(x_invitation.encode()).hexdigest(), action)
