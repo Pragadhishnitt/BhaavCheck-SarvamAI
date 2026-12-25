@@ -17,7 +17,7 @@ Start with Tamil. Target ten Indian languages in Milestone 3B (§17). Open each 
 - Python 3.11+, FastAPI, Uvicorn
 - Plain HTML, CSS and JavaScript (no build step), mobile first
 - Supabase: Postgres plus a private storage bucket for audio
-- Deploy on Render
+- Deploy only the standalone voter service from `voter/` on Vercel. Use PostgreSQL for durable sessions, assignments and limits, and private Supabase Storage with signed audio access for recordings and stitched WAVs.
 - Python `wave` module for stitching
 - `pytest`
 
@@ -128,7 +128,7 @@ If behind, drop 105B suggestions first, then fading. Never drop voting, results 
 ## 12. Owner tasks (ask, don't invent)
 - Confirm access and check credit use after the first calls.
 - Arrange native review of each language and supply its language-check recording and answers.
-- Create Supabase and Render accounts and set secrets.
+- Create Supabase and Vercel accounts and set secrets.
 - Check the hackathon's beta rules before sharing generated clips publicly.
 - Commit daily, follow the staged posting plan (§17), send the product feedback form, submit.
 

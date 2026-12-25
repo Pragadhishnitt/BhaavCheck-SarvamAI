@@ -1,0 +1,10 @@
+# Deploy from voter/ only. Keep the loopback studio out of root CLI uploads.
+app/
+scripts/
+tests/
+migrations/
+experiments/
+.env*
+.venv/
+sentence.txt
+*.md

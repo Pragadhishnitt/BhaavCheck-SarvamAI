@@ -136,3 +136,15 @@ if __name__ == "__main__":
         db.execute(SCHEMA)
     ensure_private(create=True)
     print("Database and private bucket ready.")
+
+
+def save_stitched(raw: bytes) -> str:
+    """Store a finished scene privately under a new ID, never in the study library."""
+    from uuid import uuid4
+
+    if not REMOTE:
+        raise RuntimeError("Stitched audio requires private hosted storage.")
+    lab.inspect_audio(raw)
+    identifier = uuid4().hex
+    put(identifier, raw)
+    return identifier

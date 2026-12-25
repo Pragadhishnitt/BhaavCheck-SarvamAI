@@ -1,0 +1,200 @@
+'use strict';
+const $ = selector => document.querySelector(selector);
+const join = $('#join'), round = $('#round'), notice = $('#notice');
+const player = $('audio'), play = $('#play'), next = $('#next');
+const lang = new URLSearchParams(location.search).get('lang') ?? 'ta';
+const key = new URLSearchParams(location.hash.slice(1)).get('pilot');
+if (key) {
+  sessionStorage.setItem('pilot', key);
+  history.replaceState(null, '', location.pathname + location.search);
+}
+let state, challenge, token, audioURL, busy = false, peaks = [];
+
+async function request(path, body) {
+  const headers = {'X-Pilot': sessionStorage.getItem('pilot') || ''};
+  if (body) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path + '?lang=' + encodeURIComponent(lang), {
+    headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body),
+    signal: AbortSignal.timeout?.(25000)
+  });
+  if (!response.ok) {
+    const error = new Error((await response.json().catch(() => ({}))).detail || 'Please try again.');
+    error.status = response.status;
+    throw error;
+  }
+  return path.startsWith('/api/audio/') ? response.blob() : response.json();
+}
+
+function message(title, text, retry = false) {
+  $('#message').hidden = false;
+  $('#message h1').textContent = title;
+  $('#message p').textContent = text;
+  $('#message button').hidden = !retry;
+  $('#message button').onclick = () => location.reload();
+}
+
+function warn(text) {
+  notice.textContent = text;
+  notice.hidden = false;
+  notice.scrollIntoView({block:'nearest'});
+}
+
+function verify(sitekey) {
+  const script = document.createElement('script');
+  script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+  script.onerror = () => warn('Verification unavailable. Check your connection and refresh.');
+  script.onload = () => {
+    challenge = turnstile.render('#challenge', {
+      sitekey, action:'join', size:'flexible',
+      callback(value) { token = value; $('#join button').disabled = false; },
+      'expired-callback'() { $('#join button').disabled = true; turnstile.reset(challenge); },
+      'error-callback'() {
+        $('#join button').disabled = true;
+        warn('Verification interrupted. Please retry or refresh.');
+      }
+    });
+  };
+  document.head.append(script);
+}
+
+function draw() {
+  const ctx = $('canvas').getContext('2d');
+  ctx.clearRect(0,0,600,88);
+  const fraction = player.currentTime / player.duration || 0;
+  peaks.forEach((height,i) => {
+    ctx.fillStyle = i / peaks.length < fraction ? '#ea5520' : '#353658';
+    ctx.fillRect(i*10,44-height,6,height*2);
+  });
+  if (Number.isFinite(player.duration)) {
+    $('#time').textContent = player.currentTime.toFixed(1) + ' / ' + player.duration.toFixed(1) + 's';
+  }
+}
+
+async function loadAudio(data) {
+  const blob = await request(data.audio);
+  audioURL = URL.createObjectURL(blob);
+  player.src = audioURL;
+  player.load();
+  try {
+    const decoded = await new OfflineAudioContext(1,1,24000).decodeAudioData(await blob.arrayBuffer());
+    const pcm = decoded.getChannelData(0);
+    const width = Math.ceil(pcm.length / 60);
+    peaks = Array.from({length:60}, (_,i) => {
+      let peak = 0;
+      for(let j=i*width; j<Math.min(pcm.length,(i+1)*width); j++) peak = Math.max(peak, Math.abs(pcm[j]));
+      return 2 + 40*Math.sqrt(peak);
+    });
+    draw();
+  } catch { /* Native audio remains usable when waveform decoding is unavailable. */ }
+}
+
+play.onclick = async () => {
+  if (!player.paused) return player.pause();
+  try { await player.play(); }
+  catch { warn('Playback interrupted. Tap play again or refresh to resume.'); }
+};
+player.onplay = () => {
+  play.textContent = 'Ⅱ';
+  play.ariaLabel = $('#hint').textContent = 'Pause';
+};
+player.onpause = () => {
+  play.textContent = '▶';
+  play.ariaLabel = $('#hint').textContent = 'Resume';
+};
+player.oncanplay = () => {
+  if (state.stage === "vote" && player.duration >= 10) {
+    $("#answers legend").textContent = "What emotion do you hear at the END?";
+  }
+  if (play.disabled) {
+    play.disabled = false;
+    play.ariaLabel = $('#hint').textContent = 'Play';
+  }
+};
+player.onerror = () => warn('Could not play audio. Refresh to retry this clip.');
+player.ontimeupdate = draw;
+player.onended = () => {
+  $('#answers').disabled = $('#flags').disabled = false;
+  play.ariaLabel = $('#hint').textContent = 'Replay';
+  draw();
+};
+round.onchange = () => { next.disabled = busy || !round.elements.answer.value; };
+
+async function show(data) {
+  state = data;
+  player.pause();
+  if (audioURL) URL.revokeObjectURL(audioURL);
+  notice.hidden = join.hidden = round.hidden = $('#message').hidden = true;
+  window.scrollTo(0,0);
+  if (data.stage === 'done') return message('Thank you for listening.', 'Your answers are saved. They’ll help us study how people hear emotion in AI speech.');
+  if (data.stage === 'failed') return message('Thanks for trying.', 'The meaning didn’t match the recording. Your session won’t be included in the study.');
+  if (data.stage === 'join') {
+    join.hidden = false;
+    $('#size').textContent = data.total;
+    verify(data.site);
+    return;
+  }
+  const check = data.stage === 'check';
+  round.reset();
+  round.hidden = false;
+  $('#number').textContent = check ? 'Language check' : 'Clip ' + data.number + ' of ' + data.total;
+  $('progress').hidden = check;
+  $('progress').max = data.total;
+  $('progress').value = check ? 0 : data.number - 1;
+  $('#round h1').textContent = check ? 'Listen for meaning' : 'Listen to the voice';
+  $('#answers legend').textContent = check ? 'What did the speaker mean?' : 'What emotion do you hear?';
+  const options = $('#answers div');
+  options.className = check ? 'stack' : 'grid';
+  options.replaceChildren();
+  const labels = data.choices || ['Happy','Sad','Angry','Fear','Neutral','Can’t tell'];
+  labels.forEach((text,i) => {
+    const label = document.createElement('label'), input = document.createElement('input');
+    Object.assign(input,{type:'radio',name:'answer',required:true,value:check ? i : ['happy','sad','angry','fear','neutral','unsure'][i]});
+    label.append(input, text);
+    options.append(label);
+  });
+  $('#flags').hidden = check;
+  $('#answers').disabled = $('#flags').disabled = play.disabled = next.disabled = true;
+  next.textContent = check ? 'Continue →' : data.number === data.total ? 'Finish →' : 'Next clip →';
+  $('#time').textContent = '';
+  $('#hint').textContent = 'Loading audio…';
+  play.textContent = '▶';
+  peaks = [];
+  draw();
+  try { await loadAudio(data); }
+  catch { warn('Audio unavailable. Refresh to resume this step.'); }
+}
+
+async function submit(body) {
+  if (busy) return;
+  busy = true;
+  next.disabled = $('#join button').disabled = true;
+  const step = state.step;
+  try { await show(await request('/api/' + state.stage, body)); }
+  catch (error) {
+    if (!error.status || error.status === 409 || error.status >= 500) {
+      try {
+        const current = await request('/api/state');
+        if (step !== current.step) return await show(current);
+      } catch { /* Keep selections so the listener can retry. */ }
+    }
+    warn(error.status ? error.message : 'Connection lost. Retry or refresh to resume.');
+    if (state.stage === 'join') turnstile.reset(challenge);
+    else next.disabled = false;
+  } finally { busy = false; }
+}
+join.onsubmit = event => {
+  event.preventDefault();
+  const fields = new FormData(join);
+  submit({nickname:fields.get('nickname'),first_language:fields.get('first_language'),
+    device:fields.get('device'),voice_professional:fields.has('professional'),consent:true,token});
+};
+round.onsubmit = event => {
+  event.preventDefault();
+  const fields = new FormData(round);
+  submit(state.stage === 'check' ? {step:state.step,choice:Number(fields.get('answer'))} :
+    {step:state.step,emotion:fields.get('answer'),robotic:fields.has('robotic'),wrong_word:fields.has('wrong')});
+};
+request('/api/state').then(show).catch(error => {
+  if (error.status === 403) return message('Listening test closed', 'This round isn’t open yet. Please return when you receive an invitation.');
+  message('Unable to resume', error.status ? error.message : 'Check your connection and try again.', true);
+});

@@ -254,3 +254,17 @@ def test_local_owner_controls(owner, monkeypatch):
     assert saved["notes"] == "check" and not saved["active"] and saved["reviewed"]
     assert owner.get(API + "clips/local-123/audio").status_code == 404
     lab.SarvamAI.assert_not_called()
+
+
+def test_stitched_storage(monkeypatch):
+    monkeypatch.setattr(store, "REMOTE", False)
+    raw = lab.placeholder(1)
+    upload = Mock()
+    monkeypatch.setattr(store, "put", upload)
+    with pytest.raises(RuntimeError):
+        store.save_stitched(raw)
+    upload.assert_not_called()
+    monkeypatch.setattr(store, "REMOTE", True)
+    identifier = store.save_stitched(raw)
+    upload.assert_called_once_with(identifier, raw)
+    assert len(identifier) == 32

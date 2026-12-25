@@ -1,0 +1,214 @@
+"""Private voter configuration and infrastructure. No owner or synthesis imports."""
+
+import hmac
+import re
+from urllib.parse import urlparse
+import io
+import os
+import wave
+from contextlib import contextmanager
+from functools import lru_cache
+from ipaddress import ip_address, ip_network
+from time import time
+
+import httpx
+from fastapi import HTTPException
+from itsdangerous import BadSignature, URLSafeTimedSerializer
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated
+
+SIZE = 12
+Identifier = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+Choice = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)
+]
+
+
+class Study(BaseModel, extra="forbid"):
+    clips: list[Identifier] = Field(min_length=SIZE, max_length=100)
+    recording: Identifier
+    choices: list[Choice] = Field(min_length=4, max_length=4)
+    answer: int = Field(ge=0, le=3, strict=True)
+    human_reviewed: bool
+
+
+def signing(purpose):
+    return URLSafeTimedSerializer(os.environ["VOTER_SECRET"], salt=purpose)
+
+
+def unpack(value, purpose, age):
+    try:
+        return signing(purpose).loads(value or "", max_age=age)
+    except BadSignature:
+        return None
+
+
+def fingerprint(value):
+    return hmac.digest(
+        os.environ["VOTER_SECRET"].encode(), value.encode(), "sha256"
+    ).hex()
+
+
+def configuration():
+    """Return private blockers only to the operator."""
+    missing = [
+        key
+        for key in (
+            "VOTER_DATABASE_URL",
+            "SUPABASE_URL",
+            "SUPABASE_SERVICE_KEY",
+            "TURNSTILE_SITE_KEY",
+            "TURNSTILE_SECRET",
+            "VOTER_HOST",
+        )
+        if not os.getenv(key)
+    ]
+    if len(os.getenv("VOTER_SECRET", "")) < 32:
+        missing.append("VOTER_SECRET (32+ characters)")
+    if os.getenv("VOTER_DB_ROTATED") != "yes":
+        missing.append("database password rotation")
+    if os.getenv("TA_SHARING_APPROVED") != "yes":
+        missing.append("audio sharing approval")
+    study = None
+    try:
+        study = Study.model_validate_json(os.getenv("TA_STUDY", ""))
+        if (
+            len(set(study.clips)) != len(study.clips)
+            or study.recording in study.clips
+            or len(set(c.casefold() for c in study.choices)) != 4
+            or not study.human_reviewed
+        ):
+            missing.append("distinct clips and reviewed human check")
+    except ValueError:
+        missing.append("valid TA_STUDY")
+    release = os.getenv("TA_RELEASE")
+    if release == "pilot":
+        if len(os.getenv("TA_PILOT_KEY", "")) < 24:
+            missing.append("private pilot key")
+    elif release == "public":
+        if os.getenv("TA_PHONE_VERIFIED") != "yes":
+            missing.append("successful phone pilot")
+    else:
+        missing.append("release closed")
+    return study, missing
+
+
+@lru_cache
+def pool():
+    return ConnectionPool(
+        os.environ["VOTER_DATABASE_URL"],
+        min_size=0,
+        max_size=2,
+        kwargs=dict(
+            row_factory=dict_row,
+            sslmode="require",
+            connect_timeout=6,
+            prepare_threshold=None,
+        ),
+        check=ConnectionPool.check_connection,
+        timeout=10,
+        open=True,
+    )
+
+
+@contextmanager
+def transaction():
+    with pool().connection() as db:
+        yield lambda sql, *args: db.execute(sql.replace("?", "%s"), args)
+
+
+def limit(request, sid, action):
+    # Only enable this behind an ingress that appends the verified client address.
+    addr = request.client.host
+    if os.getenv("VERCEL") == "1":
+        addr = request.headers.get("x-vercel-forwarded-for", "").split(",")[-1].strip()
+    try:
+        ip = ip_address(addr)
+        network = str(ip_network((ip, 64 if ip.version == 6 else 32), strict=False))
+    except ValueError:
+        raise HTTPException(503, "Network verification unavailable.")
+    cap, shared = {
+        "join": (4, 60),
+        "check": (6, 100),
+        "vote": (40, 600),
+        "audio": (60, 900),
+        "state": (60, 900),
+    }[action]
+    now = time()
+    with transaction() as run:
+        run("delete from ballot_limits where expires<=?", now)
+        for scope, maximum in [(network, shared), (sid, cap)]:
+            key = fingerprint(f"{action}/{scope}/{int(now // 300)}")
+            hits = run(
+                """insert into ballot_limits values(?,?,1) on conflict(bucket)
+                do update set hits=ballot_limits.hits+1 returning hits""",
+                key,
+                now + 300,
+            ).fetchone()
+            if hits["hits"] > maximum:
+                raise HTTPException(
+                    429, "Please take a break and retry in five minutes."
+                )
+
+
+def verify(token):
+    try:
+        response = httpx.post(
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+            data={"response": token, "secret": os.environ["TURNSTILE_SECRET"]},
+            timeout=7,
+        )
+        data = response.raise_for_status().json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(503, "Verification unavailable. Please retry.")
+    if (
+        data.get("success") is not True
+        or data.get("hostname") != os.environ["VOTER_HOST"]
+        or data.get("action") != "join"
+    ):
+        raise HTTPException(403, "Please complete a new verification.")
+
+
+def recording(identifier):
+    """Repackage PCM to discard any ancillary chunks or source metadata."""
+    root = "https://" + (urlparse(os.environ["SUPABASE_URL"]).hostname or "")
+    if not os.environ["SUPABASE_URL"].startswith("https://"):
+        raise ValueError
+    if not re.fullmatch(r"https://[a-z0-9-]+\.supabase\.co", root):
+        raise ValueError
+    key = os.environ["SUPABASE_SERVICE_KEY"]
+    headers = {"apikey": key}
+    if key.startswith("eyJ"):
+        headers["Authorization"] = "Bearer " + key
+    path = root + "/storage/v1"
+    bucket = "bhaavcheck-private"
+    with httpx.Client(headers=headers, timeout=12) as client:
+        info = client.get(f"{path}/bucket/{bucket}").raise_for_status().json()
+        if info.get("public") is not False:
+            raise ValueError
+        object_path = f"/object/sign/{bucket}/{identifier}.wav"
+        signed = (
+            client.post(path + object_path, json={"expiresIn": 60})
+            .raise_for_status()
+            .json()
+        )
+        url = signed["signedURL"]
+        if not url.startswith(object_path + "?"):
+            raise ValueError
+        raw = client.get(path + url).raise_for_status().content
+        if len(raw) > 4_000_000:
+            raise ValueError
+    output = io.BytesIO()
+    with wave.open(io.BytesIO(raw)) as src, wave.open(output, "wb") as dst:
+        frames = src.readframes(src.getnframes())
+        duration = src.getnframes() / src.getframerate()
+        if (
+            not 0 < duration <= 30
+            or len(frames) != src.getnframes() * src.getnchannels() * src.getsampwidth()
+        ):
+            raise ValueError
+        dst.setparams(src.getparams())
+        dst.writeframes(frames)
+    return output.getvalue(), duration
