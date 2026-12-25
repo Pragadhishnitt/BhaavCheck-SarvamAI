@@ -71,10 +71,11 @@ def page(lang: str = "ta"):
     if lang not in b.LANGUAGES:
         raise HTTPException(404, CLOSED)
     name, native = b.LANGUAGES[lang]
+    native_lang = "or" if lang == "od" else lang
     html = (
         (UI / "index.html")
         .read_text()
-        .replace('lang="ta"', 'lang="' + lang + '"')
+        .replace('lang="ta"', 'lang="' + native_lang + '"')
         .replace("தமிழ்", native)
     )
     return Response(
@@ -213,7 +214,7 @@ def current_check(row, study):
     assigned = json.loads(row["choices"])
     for index, item in enumerate(assigned):
         if item["step"] == row["step"]:
-            return index, study.checks[item["pick"]], item["order"], assigned
+            return index, study.checks[item["pick"]], assigned
     raise HTTPException(409, STALE)
 
 
@@ -232,13 +233,14 @@ def view(run, ctx):
     ticket = b.signing("audio").dumps([b.fingerprint(sid), row["step"]])
     common = dict(step=row["step"], audio="/api/audio/" + ticket, total=study.size)
     if not row["passed_check"]:
-        index, item, order, assigned = current_check(row, study)
+        index, item, assigned = current_check(row, study)
         return dict(
             stage="check",
             number=index + 1,
             checks=len(assigned),
             question=item.question,
-            choices=[item.choices[i] for i in order],
+            kind=item.kind,
+            **({"credit": "fleurs"} if item.fleurs else {}),
             **common,
         )
     return dict(stage="vote", number=count(run, sid) + 1, **common)
@@ -330,7 +332,7 @@ class Answer(BaseModel, extra="forbid", strict=True):
 
 
 class Check(Answer):
-    choice: int = Field(ge=0, le=3)
+    response: str = Field(min_length=1, max_length=32)
 
 
 class Vote(Answer):
@@ -363,10 +365,14 @@ def advance(data, ctx, request):
             run("update listeners set early_attempts=early_attempts+1 where id=?", sid)
             return JSONResponse({"detail": "Listen to the full recording first."}, 425)
         if isinstance(data, Check):
-            index, item, order, assigned = current_check(row, study)
-            missed = (
-                row["reason"] == "comprehension" or order[data.choice] != item.answer
-            )
+            index, item, assigned = current_check(row, study)
+            try:
+                response = b.normalize_answer(data.response, item.kind)
+            except ValueError:
+                raise HTTPException(
+                    422, "Check the answer format and try again."
+                ) from None
+            missed = row["reason"] == "comprehension" or response != item.answer
             if index + 1 < len(assigned):
                 # Rotate the ticket even on a miss. Never reveal which question failed.
                 run(

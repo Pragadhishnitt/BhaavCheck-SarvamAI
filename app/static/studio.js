@@ -112,8 +112,15 @@ $('#login').onsubmit=async e=>{
  message('')
  await start(auth)
 }
-$('#logout').onclick=async()=>{stop();await api('logout',{});location.reload()}
+$('#logout').onclick=async()=>{
+ if(hasDraftAudio()&&!confirm('Sign out and discard unsaved question recordings?'))return
+ checkRecorder.pause();stop()
+ await api('logout',{})
+ discardCheckDrafts()
+ location.reload()
+}
 function show(next){
+ checkRecorder.pause()
  stop()
  tab=next
  for(const el of document.querySelectorAll('section'))el.hidden=el.id!==next
@@ -474,7 +481,7 @@ $('#setup').onsubmit=async e=>{
   await generate(batch.clips,stt)
  }finally{setBusy(false)}
 }
-api('session').then(start)
+document.addEventListener('DOMContentLoaded',()=>api('session').then(start))
 
 function table(parent,heading,rows,keys){
  const wrap=node('div','','panel reportBlock'),scroller=node('div','','scrollTable')

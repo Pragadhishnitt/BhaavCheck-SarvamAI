@@ -15,3 +15,13 @@ sentence.txt
 voter/preflight.py
 
 **/.venv/
+
+BhaavCheck-*-private-draft*.json
+BhaavCheck-*-Checks.json
+BhaavCheck-Check-Sheets/
+BhaavCheck-Speaker-Kits/
+BhaavCheck-*-speaker*.html
+BhaavCheck-*-speaker*.txt
+BhaavCheck-FLEURS/
+BhaavCheck-*-listening-review*.json
+BhaavCheck-*-listen*.html

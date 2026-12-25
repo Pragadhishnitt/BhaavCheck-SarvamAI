@@ -75,7 +75,7 @@ Use a dedicated Join link for each language in §17. Serve only reviewed, active
 
 1. Consent line: AI-generated voices; we store a nickname and your answers.
 2. Nickname, first language, device and whether the listener works professionally with voices. Someone may be both a native speaker and a professional.
-3. Language check: play a human-recorded sentence in the selected language (file supplied by the owner) and ask its meaning, four choices. Keep listeners who fail out of the results.
+3. Language check: draw two distinct human recordings in the selected language from four to eight verified prompts. Ask for a number or clock time after each. Keep listeners who fail out of the results.
 4. Target 12 short clips, fewest eligible votes first, shuffled. One at a time, replay allowed.
 5. Options: Happy, Sad, Angry, Fear, Neutral or can't tell. Optional flags: robotic, wrong word.
 6. For long clips ask: "What emotion do you hear at the END?"
@@ -182,7 +182,7 @@ After explicit credit confirmation, open the new experiment and show each take a
 
 - Build a mobile-first Join page. Show the language, estimated time, AI disclosure and what is stored. No account or microphone required. Keep owner, local recording and reveal routes off the public service.
 - Validate a managed bot challenge server-side at join (for example Cloudflare Turnstile). Check hostname, action and single-use token. Reject expired or replayed tokens. Offer retry on verification outages. Rate-limit joins, failed checks and votes per session and network. Never disqualify a shared network solely by IP.
-- Require a human-recorded comprehension clip in the selected language, separate from the study. Shuffle four meaning choices and check the answer server-side. Never use synthetic speech as a fallback. Failed checks cannot reach scored clips. Limit repeated attempts.
+- Require human-recorded comprehension clips in the selected language, separate from the study. Use owner contributions or credited, fluently reviewed FLEURS speech. Verify both typed answers server-side without disclosing a per-question result. Never use synthetic speech as a fallback. Failed checks cannot reach scored clips. Limit repeated attempts.
 - Use a signed, secure, HTTP-only session cookie and server-side language-bound assignments. Resume an existing session after refresh. Offer only its current clip, through short-lived opaque audio access. Accept one answer per issued step and enforce listener/clip uniqueness atomically. Reject guesses for unassigned clips, cross-language submissions and repeated requests.
 - Enable answers after playback ends. Check elapsed time on the server from audio delivery, allow replays and accommodate slow connections. This is a deterrent, not proof of attention. Hold repeated suspicious patterns for review. A single repeated label, a replay, “can't tell” or a mismatch with the intended emotion is never by itself a reason for exclusion.
 - Count only completed, comprehension-passed sessions cleared for analysis. Record exclusions and reasons separately. Avoid persistent device fingerprinting. Report that identity and attentiveness cannot be guaranteed.
@@ -196,7 +196,7 @@ After explicit credit confirmation, open the new experiment and show each take a
 | Day 4 · 28 Dec | Bengali (bn), Marathi (mr), Gujarati (gu), Punjabi (pa), Odia (od) |
 
 - Use `/vote?lang=<code>` and the corresponding `<code>-IN` API locale. Validate language-specific script, voice support and natural pronunciation before batch generation. Review localized instructions, answer labels and translated study lines with fluent speakers. Keep native-written content available alongside Mayura drafts.
-- Keep every language closed by default. Require owner confirmation of public sharing permission, a human recording with four reviewed answers and the server-side key, sufficient active reviewed real clips, and a successful end-to-end phone pilot. Never substitute another language or expose unfinished ballots. Show missing prerequisites privately to the owner.
+- Keep every language closed by default. Require owner confirmation of public sharing permission, four to eight reviewed human recordings with private answer keys, sufficient active reviewed real clips, and a successful end-to-end phone pilot. Never substitute another language or expose unfinished ballots. Show missing prerequisites privately to the owner.
 - Time the full flow including join and comprehension. Advertise “about two minutes” only if supported by phone trials. Otherwise shorten the round consistently or adjust the invitation. Test the actual public link before posting. Report only languages that work end to end.
 
 ### Recruitment and posting

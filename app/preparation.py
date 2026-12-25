@@ -16,7 +16,14 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, StrictBool
 
 from app import lab, store, studio
-from voter.ballot import LANGUAGES, ListeningCheck, Question, RoundSize, Study
+from voter.ballot import (
+    LANGUAGES,
+    ListeningCheck,
+    Question,
+    RoundSize,
+    Study,
+    normalize_answer,
+)
 
 router = APIRouter()
 
@@ -445,7 +452,15 @@ def preparation():
     )
 
 
+class ListeningReview(BaseModel, extra="forbid"):
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    question: str = Field(min_length=1, max_length=160)
+    answer: str = Field(min_length=1, max_length=32)
+    clear: StrictBool
+
+
 class CheckUpload(Question):
+    review: ListeningReview | None = None
     recording: str = Field(max_length=5400000)
 
 
@@ -479,13 +494,29 @@ def prepare_checks(data):
             len(raw) <= 4_000_000 and 0 < lab.inspect_audio(raw) <= 30,
             "Each question needs a PCM WAV up to 30 seconds and 4 MB.",
         )
+        if item.fleurs:
+            review = item.review
+            require(
+                review
+                and review.clear
+                and review.question == item.question
+                and review.sha256
+                == item.fleurs.sha256
+                == hashlib.sha256(raw).hexdigest()
+                and normalize_answer(review.answer, item.kind) == item.answer,
+                "A matching fluent review is required for each FLEURS recording.",
+            )
+        else:
+            require(item.review is None)
         with wave.open(io.BytesIO(raw)) as wav:
             digest = hashlib.sha256(wav.readframes(wav.getnframes())).digest()
         require(digest not in seen, "Use a different recording for each question.")
         seen.add(digest)
         key = uuid4().hex
         checks.append(
-            ListeningCheck(**item.model_dump(exclude={"recording"}), recording=key)
+            ListeningCheck(
+                **item.model_dump(exclude={"recording", "review"}), recording=key
+            )
         )
         uploads.append((key, raw))
     return checks, uploads
@@ -507,7 +538,7 @@ def prepare(data: Manifest):
     except (EOFError, ValueError, wave.Error):
         raise HTTPException(
             422,
-            "Check the PCM WAVs, questions, answers and selection of up to 100 clips.",
+            "Check the PCM WAVs, questions, numbers or times and selection of up to 100 clips.",
         ) from None
     require(
         len(study.clips) >= study.size,

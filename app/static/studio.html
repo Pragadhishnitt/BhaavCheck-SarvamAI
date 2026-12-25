@@ -7,6 +7,7 @@
 <title>BhaavCheck · Voice studio</title>
 <link rel="stylesheet" href="/static/studio.css">
 <script defer src="/static/studio.js"></script>
+<script defer src="/static/check-recorder.js"></script>
 <script defer src="/static/desk.js"></script>
 <script defer src="/static/scenes.js"></script>
 </head>
@@ -102,11 +103,15 @@
 <p id="roundSummary" role="status"></p>
 <div id="releaseItems" class="checklist"></div>
 <h2>Language check</h2>
-<p>Listeners hear two short, randomly chosen prompts before voting. Both answers must be correct. Replays are welcome.</p>
+<p>Listeners hear two short, randomly chosen prompts before voting. They enter a number or time for each. Both must be correct. Replays are welcome.</p>
 <label id="reuseCheckLabel" hidden><input type="checkbox" id="reuseChecks"> Use this language’s saved recordings and questions</label>
 <div id="checkEditor" class="stack">
-<p>Use 4–8 distinct human recordings. Aim for 3–5 seconds each. Choose PCM WAV files up to 30 seconds and 4 MB each.</p>
-<label>Load a private question sheet (optional)<input id="checkSheet" type="file" accept=".json,application/json"></label>
+<p>Record 4–8 short lines in a quiet place. Keep the answer out of the question. Specify morning or evening for times. Aim for 3–5 seconds each. The microphone stops at 30 seconds. You can also choose a PCM WAV up to 4 MB.</p>
+<p class="draftNote">Unsaved takes stay in this tab. Download a private draft to continue later. It includes your recordings and answers.</p>
+<label>Load a private sheet or draft (.json)<input id="checkSheet" type="file" multiple accept=".json,application/json"></label>
+<p>Select both files together to check a return on this device. Use the private draft and listening review for FLEURS, or the owner sheet and speaker draft for a new recording.</p>
+<div class="tools"><b id="recordingCount" role="status"></b>
+<button id="backupChecks" class="link" type="button" disabled>Download private draft</button></div>
 <div id="questions" class="stack"></div>
 <div class="tools"><button id="addQuestion" type="button">Add question</button><button id="removeQuestion" type="button" class="link">Remove last</button></div>
 </div>

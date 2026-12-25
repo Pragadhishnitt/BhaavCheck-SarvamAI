@@ -35,6 +35,7 @@ $('#prism').onclick=async()=>{
  $('#cue').textContent='Word cue · '+r.prediction+' — '+Object.entries(JSON.parse(r.probabilities)).map(([k,v])=>k+' '+Math.round(100*v)+'%').join(' · ')
 }
 for(const b of document.querySelectorAll('#deskTabs button'))b.onclick=()=>{
+ checkRecorder.pause()
  for(const el of document.querySelectorAll('#deskTabs button')){
   $('#'+el.dataset.panel).hidden=el!==b
   el.classList.toggle('selected',el===b)
@@ -167,14 +168,29 @@ $('#invite').onclick=async()=>{
 }
 function releasePool(){
  const lang=$('#releaseLang').value
+ const previous={
+  cards:cards(),reuse:$('#reuseChecks').checked,size:$('#roundSize').value,
+  pool:$('#releasePool').value,selected:new Set(checked($('#releaseItems')))
+ }
+ const sameLanguage=editLanguage===lang
+ if(editLanguage&&!sameLanguage)checkDrafts.set(editLanguage,previous)
+ const draft=sameLanguage?previous:checkDrafts.get(lang)
+ checkDrafts.delete(lang)
  const scenes=new Set(clips.filter(x=>x.scene_id&&x.language===lang).map(x=>x.scene_id))
  $('#releasePool').replaceChildren(new Option('Study',''),...[...scenes].map(x=>new Option('Scene · '+x.slice(0,8),x)))
  const saved=desk.releases.find(x=>x.language===lang.slice(0,2))
- $('#roundSize').value=String(saved?.per_listener||12)
- setupChecks(saved)
+ if(!sameLanguage){
+  $('#roundSize').value=draft?.size||String(saved?.per_listener||12)
+  setupChecks(saved,lang,draft)
+ }
+ if(draft&&scenes.has(draft.pool))$('#releasePool').value=draft.pool
  $('#savedRelease').textContent=!saved?'No round saved yet.':saved.invalid?'Previous selection needs review.':
   'Last saved · '+saved.round_size+' per listener from '+saved.pool_size+' clips · '+new Date(saved.updated_at).toLocaleString()
  releaseItems()
+ if(draft&&draft.pool===$('#releasePool').value){
+  for(const box of $('#releaseItems').querySelectorAll('input'))box.checked=draft.selected.has(box.value)
+  $('#releaseItems').onchange()
+ }
 }
 function roundInfo(count){
  const requested=Number($('#roundSize').value)
@@ -186,7 +202,7 @@ function describeRound(count){
  $('#roundSummary').textContent=needed>0
   ?'Select '+quantity(needed,'more clip')+' to prepare this round.'
   :'Each listener hears two short checks, then '+quantity(size,'clip')+' from '+count+' selected.'
- $('#release').disabled=needed>0||count>100
+ $('#release').disabled=checkRecorder.busy||needed>0||count>100
  if(count>100)$('#roundSummary').textContent='Choose up to 100 recordings.'
 }
 $('#roundSize').onchange=()=>describeRound(checked($('#releaseItems')).length)
@@ -197,58 +213,101 @@ function releaseItems(){
 }
 
 const cards=()=>Array.from($('#questions').children)
+// Hold each language's unfinished cards only for this signed-in tab.
+const checkDrafts=new Map()
+let editLanguage=''
+function hasDraftAudio(){
+ return checkRecorder.busy||cards().some(checkRecorder.file)||
+  [...checkDrafts.values()].some(draft=>draft.cards.some(checkRecorder.file))
+}
+window.addEventListener('beforeunload',event=>{
+ if(hasDraftAudio()){event.preventDefault();event.returnValue=true}
+})
+function discardCheckDrafts(){
+ for(const draft of checkDrafts.values())draft.cards.forEach(checkRecorder.dispose)
+ checkDrafts.clear()
+ cards().forEach(checkRecorder.dispose)
+}
 function editorChanged(){
+ const ready=cards().filter(checkRecorder.file).length
+ $('#recordingCount').textContent=ready+' of '+cards().length+' recordings ready'
+ $('#backupChecks').disabled=!ready
  $('#humanOK').checked=false
  $('#addQuestion').disabled=cards().length>=8
  $('#removeQuestion').hidden=cards().length<=4
 }
+// Keep provenance attached to the imported file. A retake is a new recording.
+const sourcedFiles=new WeakMap()
 function addQuestion(item={}){
  const index=cards().length+1
  const card=node('details','','checkCard'),heading=node('summary'),body=node('div','','stack')
  card.open=index===1
- if(item.line)body.append(node('p',item.line,'promptLine'))
- function field(label,kind,cls,value=''){
-  const wrap=node('label',label),input=node('input','',cls)
-  input.type=kind
-  if(kind==='text'){input.value=value;input.maxLength=160}
-  wrap.append(input);body.append(wrap)
-  return input
- }
- const wav=field('Human recording '+index,'file','wav')
- wav.accept='.wav,audio/wav'
- const question=field('Question for listeners','text','prompt',item.question)
- const options=Array.from({length:4},(_,i)=>field('Choice '+(i+1),'text','meaning',item.choices?.[i]))
- const label=node('label','Correct answer'),answer=node('select','','answerKey')
- answer.add(new Option('Choose an answer',''))
- for(let i=0;i<4;i++)answer.add(new Option('',String(i)))
- if(item.answer)answer.value=String(item.answer-1)
+ const script=node('label','Line to record · private'),line=node('textarea','','promptLine')
+ line.lang=editLanguage==='od-IN'?'or-IN':editLanguage
+ line.rows=4;line.maxLength=1000;line.value=item.line||''
+ const sourceNote=node('p','','draftNote')
+ script.append(line);body.append(sourceNote,script,checkRecorder.mount(card,index,update))
+ if(item.fleurs)sourcedFiles.set(item.wav,{fleurs:item.fleurs,review:item.review})
+ const prompt=node('label','Question for listeners'),question=node('textarea','','prompt')
+ question.rows=3;question.maxLength=160;question.value=item.question||''
+ prompt.append(question);body.append(prompt)
+ const format=node('label','Answer format'),kind=node('select','','answerKind')
+ kind.add(new Option('Number','number'));kind.add(new Option('Time','time'))
+ kind.value=item.kind||'number'
+ format.append(kind);body.append(format)
+ const label=node('label','Correct answer · private'),answer=node('input','','answerKey')
  label.append(answer);body.append(label)
+ function setKind(value){
+  const clock=kind.value==='time'
+  answer.type=clock?'time':'text'
+  answer.inputMode=clock?'':'numeric'
+  answer.maxLength=9;answer.autocomplete='off';answer.required=true
+  answer.pattern=/\p{Nd}{1,9}/u.source
+  answer.value=value||''
+ }
+ setKind(item.answer)
+ kind.onchange=()=>{setKind('');update()}
  function update(){
-  heading.textContent='Question '+index+' · '+(wav.files[0]?.name||'Choose a WAV')
-  options.forEach((el,i)=>answer.options[i+1].textContent=(i+1)+' · '+(el.value.trim()||'Choice '+(i+1)))
+  const file=checkRecorder.file(card)
+  const source=sourcedFiles.get(file)
+  const matched=source?.review&&source.review.question===question.value.trim()&&
+    kind.value==='number'&&comparable(source.review.answer)===comparable(answer.value)
+  sourceNote.hidden=!source
+  sourceNote.textContent=source?'Google FLEURS · CC BY 4.0 · '+(matched?'Review matched':'Needs a matching listening review'):''
+  script.hidden=!!source
+  heading.textContent='Question '+index+' · '+(source&&!matched?'Review needed':file?'Ready':'Record a line')
+  card.classList.toggle('hasTake',!!file)
   editorChanged()
  }
  question.autocomplete='off'
- card.oninput=update;wav.onchange=update
- card.append(heading,body);$('#questions').append(card);update()
+ card.oninput=update
+ card.append(heading,body);$('#questions').append(card)
+ if(item.wav)checkRecorder.restore(card,item.wav)
+ else update()
 }
 function resetCards(items=Array.from({length:4},()=>({}))){
+ cards().forEach(checkRecorder.dispose)
  $('#questions').replaceChildren()
  items.forEach(addQuestion)
 }
-function setupChecks(saved){
- const reuse=Boolean(saved?.check_count)
+function setupChecks(saved,lang,draft){
+ checkRecorder.pause()
+ editLanguage=lang
+ const reuse=Boolean(saved?.check_count)&&(draft?.reuse??true)
  $('#reuseCheckLabel').hidden=!reuse
  $('#reuseChecks').checked=reuse
  $('#checkEditor').hidden=reuse
  $('#checkSheet').value=''
- resetCards()
+ $('#questions').replaceChildren(...(draft?.cards||[]))
+ if(!draft)resetCards()
+ editorChanged()
 }
 $('#reuseChecks').onchange=()=>{
+ checkRecorder.pause()
  $('#checkEditor').hidden=$('#reuseChecks').checked
  editorChanged()
 }
-$('#releaseLang').onchange=releasePool
+$('#releaseLang').onchange=()=>{if(desk)releasePool()}
 $('#releasePool').onchange=releaseItems
 $('#addQuestion').onclick=()=>{
  if(cards().length>=8)return
@@ -256,46 +315,169 @@ $('#addQuestion').onclick=()=>{
 }
 $('#removeQuestion').onclick=()=>{
  if(cards().length>4&&confirm('Remove the last question from this draft?')){
-  cards().at(-1).remove();editorChanged()
+  const card=cards().at(-1);checkRecorder.dispose(card);card.remove();editorChanged()
  }
+}
+// Restore a complete file before removing any existing cards. Never import approval.
+const draftFormat='bhaavcheck-audio-draft-v2'
+function readKey(item,draft,legacy){
+ const {choices,kind,answer}=item
+ // Only a legacy sheet or a v1 backup has a one-based choice index.
+ if(legacy){
+  if(!Array.isArray(choices)||choices.length!==4||
+     !choices.every(value=>typeof value==='string'&&value.length<=160)||
+     !([1,2,3,4].includes(answer)||(draft&&answer===null)))throw Error()
+  const value=choices[answer-1]?.trim()||''
+  const clock=value.match(/^([01]?\d|2[0-3])[:.]([0-5]\d)$/)
+  if(clock)return {kind:'time',answer:clock[1].padStart(2,'0')+':'+clock[2]}
+  return {kind:'number',answer:/^\p{Nd}{1,9}$/u.test(value)?value:''}
+ }
+ if(choices!==undefined||!['number','time'].includes(kind)||typeof answer!=='string')throw Error()
+ const pattern=kind==='time'?/^(?:[01]\d|2[0-3]):[0-5]\d$/:/^\p{Nd}{1,9}$/u
+ if(!pattern.test(answer)&&!(draft&&!answer))throw Error()
+ return {kind,answer}
+}
+function draftWav(encoded,lang,index){
+ if(typeof encoded!=='string'||encoded.length>5333336)throw Error()
+ const raw=atob(encoded)
+ if(raw.length>4000000||raw.slice(0,4)!=='RIFF'||raw.slice(8,12)!=='WAVE')throw Error()
+ const bytes=new Uint8Array(raw.length)
+ for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+ return new File([bytes],lang+'-check-'+(index+1)+'.wav',{type:'audio/wav'})
+}
+function parseSheet(data,size){
+ if(data.format==='bhaavcheck-listening-review-v1'){
+  if(size>64000||data.language!==$('#releaseLang').value.slice(0,2)||!Array.isArray(data.checks)||
+     data.checks.length<4||data.checks.length>8)throw Error()
+  return {report:data.checks}
+ }
+ const oldDraft=data.format==='bhaavcheck-audio-draft-v1'
+ const draft=data.format===draftFormat||oldDraft
+ if(!draft&&data.format!==undefined)throw Error()
+ const okText=value=>typeof value==='string'&&value.length<=160&&(draft||value.trim())
+ if(data.language!==$('#releaseLang').value.slice(0,2)||!Array.isArray(data.checks)||
+    data.checks.length<4||data.checks.length>8||(!draft&&size>64000))throw Error()
+ const legacy=oldDraft||(!draft&&data.checks[0].choices!==undefined)
+ const items=data.checks.map((item,i)=>{
+  const {line,question,recording}=item
+  if(!okText(question)||(!draft&&recording!==undefined)||
+      (line!==undefined&&(typeof line!=='string'||line.length>1000)))throw Error()
+  const wav=draft&&recording!==null?draftWav(recording,data.language,i):null
+  const fleurs=item.fleurs
+  if(fleurs!==undefined&&(!wav||oldDraft||item.kind!=='number'||
+    fleurs.locale!==(data.language==='od'?'or':data.language)+'_in'||
+    !/^\d{1,24}\.wav$/.test(fleurs.file)||!/^[a-f0-9]{64}$/.test(fleurs.sha256)))throw Error()
+  return {line,question,wav,fleurs,...readKey(item,draft,legacy)}
+ })
+ return {items,draft,legacy}
+}
+// Compare supported native digits with the owner's decimal key without sending either file.
+function comparable(value){
+ const zeroes=Array.from('0०০੦૦୦௦౦೦൦',digit=>digit.codePointAt(0))
+ return value.replace(/\p{Nd}/gu,digit=>{
+  const code=digit.codePointAt(0)
+  const base=zeroes.find(z=>code>=z&&code<z+10)
+  return base===undefined?digit:String(code-base)
+ }).replace(/^0+(?=\d+$)/,'')
 }
 $('#checkSheet').onchange=async event=>{
- const file=event.target.files[0]
- if(!file)return
+ const picker=event.target,files=Array.from(picker.files)
+ if(!files.length)return
  try{
-  if(file.size>64000)throw Error()
-  const data=JSON.parse(await file.text())
-  if(event.target.files[0]!==file)return
-  const okText=value=>typeof value==='string'&&value.trim()&&value.length<=160
-  if(data.language!==$('#releaseLang').value.slice(0,2)||!Array.isArray(data.checks)||
-    data.checks.length<4||data.checks.length>8||!data.checks.every(item=>
-     okText(item.question)&&Array.isArray(item.choices)&&item.choices.length===4&&item.choices.every(okText)&&
-     [1,2,3,4].includes(item.answer)&&(!item.line||typeof item.line==='string')))throw Error()
-  if(cards().some(c=>c.querySelector('.wav').files.length||c.querySelector('.prompt').value)&&
-     !confirm('Replace these draft questions and clear their file selections?'))return
-  resetCards(data.checks)
-  message('Questions loaded locally. Add a matching WAV to each one.')
- }catch{message('Choose a question sheet for this language with 4–8 prompts and four choices each.',true)}
- finally{event.target.value=''}
+  if(files.length>2||files.some(f=>f.size>44000000))throw Error()
+  const sheets=await Promise.all(files.map(async file=>parseSheet(JSON.parse(await file.text()),file.size)))
+  if(files.some((file,i)=>picker.files[i]!==file))return
+  const paired=sheets.length===2
+  const {items,draft,legacy}=sheets.find(s=>s.draft)||sheets[0]
+  const report=sheets.find(s=>s.report)?.report
+  if(report){
+   if(!draft||legacy||!paired||items.length!==report.length)
+    return message('Select the private FLEURS draft and matching review together.',true)
+   const issues=[]
+   for(const [i,item] of items.entries()){
+    const review=report[i]
+    if(!item.fleurs||review?.clear!==true||review.question!==item.question||
+       review.sha256!==item.fleurs.sha256||typeof review.answer!=='string'||
+       comparable(review.answer)!==comparable(item.answer)){
+     issues.push(i+1);continue
+    }
+    const digest=await crypto.subtle.digest('SHA-256',await item.wav.arrayBuffer())
+    if(Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')!==review.sha256)throw Error()
+    item.review={question:item.question,answer:review.answer,sha256:review.sha256,clear:true}
+   }
+   if(issues.length){
+    const notes=issues.map(n=>typeof report[n-1]?.note==='string'&&report[n-1].note.trim()
+     ?'Line '+n+' — '+report[n-1].note.slice(0,250):'').filter(Boolean)
+    return message('Review needs follow-up on line '+issues.join(', ')+'. Your current draft is unchanged. '+notes.join(' '),true)
+   }
+  }else if(paired){
+   const reference=sheets.find(s=>!s.draft)?.items
+   if(!reference||!draft||sheets.some(s=>s.legacy)||reference.length!==items.length)
+    return message('Select one new owner sheet and one matching speaker draft.',true)
+   const issues=[]
+   items.forEach(({line,question,kind,answer,wav},i)=>{
+    const key=reference[i]
+    if(!wav||!answer||line!==key.line||question!==key.question||kind!==key.kind||
+       comparable(answer)!==comparable(key.answer))issues.push(i+1)
+   })
+   if(issues.length)return message('Check with the speaker before importing. Review line '+issues.join(', ')+'. Your current draft is unchanged.',true)
+  }
+  if(files.some((file,i)=>picker.files[i]!==file))return
+  if((checkRecorder.busy||cards().some(c=>checkRecorder.file(c)||
+     c.querySelector('.prompt').value||c.querySelector('.promptLine').value||c.querySelector('.answerKey').value))&&
+     !confirm('Replace these draft questions and discard their unsaved recordings?'))return
+  resetCards(items)
+  message(report?'Fluent review matches all recordings and answers. Confirm the reviewer before saving.':
+    items.some(item=>item.fleurs)?'FLEURS preview. Select this draft and the completed listening review together to prepare for saving.':
+    paired?'All answers and scripts match. Listen to each recording and confirm fluent review.':
+    legacy?'Older format loaded. Check or enter each number or time before saving.':
+    draft?'Draft restored. Verify each recording and answer before saving.':'Questions loaded. Record each line or choose a WAV.')
+ }catch{message('Choose a valid question sheet or draft for the selected language.',true)}
+ finally{if(picker.files[0]===files[0])picker.value=''}
 }
-async function readCheck(card,index){
- const file=card.querySelector('.wav').files[0]
- const question=card.querySelector('.prompt').value.trim()
- const choices=Array.from(card.querySelectorAll('.meaning'),input=>input.value.trim())
- const answer=card.querySelector('.answerKey').value
- if(!file||file.size>4000000||!question||!choices.every(Boolean)||new Set(choices.map(s=>s.toLowerCase())).size!==4||answer===''){
-  card.open=true;card.scrollIntoView({block:'center'})
-  throw Error('Complete question '+(index+1)+' with a WAV up to 4 MB, four distinct choices and a correct answer.')
- }
- const recording=await new Promise((resolve,reject)=>{
+function encodeWav(file,index){
+ return new Promise((resolve,reject)=>{
   const reader=new FileReader()
   reader.onload=()=>resolve(reader.result.split(',')[1])
   reader.onerror=()=>reject(Error('Could not read question '+(index+1)+'.'))
   reader.readAsDataURL(file)
  })
- return {question,choices,answer:Number(answer),recording}
+}
+async function readCheck(card,index,draft=false){
+ const file=checkRecorder.file(card)
+ const question=card.querySelector('.prompt').value.trim()
+ const kind=card.querySelector('.answerKind').value
+ const key=card.querySelector('.answerKey'),answer=key.value.trim()
+ if(!draft&&(!file||file.size>4000000||!question||!key.validity.valid||!answer)){
+  card.open=true;card.scrollIntoView({block:'center'})
+  throw Error('Complete question '+(index+1)+' with a recording, a question and a valid number or time.')
+ }
+ const check={question,kind,answer,recording:file?await encodeWav(file,index):null}
+ const source=sourcedFiles.get(file)
+ if(source){
+  check.fleurs=source.fleurs
+  if(!draft){
+   if(!source.review||kind!=='number'||source.review.question!==question||comparable(source.review.answer)!==comparable(answer))
+    throw Error('Question '+(index+1)+' needs a matching FLEURS listening review.')
+   check.review=source.review
+  }
+ }
+ if(draft)check.line=card.querySelector('.promptLine').value.trim()
+ return check
+}
+$('#backupChecks').onclick=async()=>{
+ if(checkRecorder.busy)return
+ const language=$('#releaseLang').value.slice(0,2)
+ const checks=await Promise.all(cards().map((card,i)=>readCheck(card,i,true)))
+ const backup=JSON.stringify({format:draftFormat,language,checks})
+ const link=node('a')
+ link.href=URL.createObjectURL(new Blob([backup],{type:'application/json'}))
+ link.download='BhaavCheck-'+language+'-private-draft.json'
+ link.click()
+ setTimeout(()=>URL.revokeObjectURL(link.href),30000)
 }
 $('#release').onclick=async()=>{
+ if(checkRecorder.busy)return message('Stop recording before saving.')
  const ids=checked($('#releaseItems'))
  const {size,needed}=roundInfo(ids.length)
  if(needed>0||ids.length>100)return message('Check the number of selected recordings.')
@@ -307,10 +489,15 @@ $('#release').onclick=async()=>{
  controls.inert=true
  save.disabled=true
  try{
-  const checks=reuse_checks?null:await Promise.all(cards().map(readCheck))
+  const checks=reuse_checks?null:await Promise.all(cards().map((card,i)=>readCheck(card,i)))
   if(!confirm('Replace the private '+language+' selection? Each listener gets two checks and '+size+' of '+ids.length+' clips.'))return
   save.textContent='Saving privately…'
   await api('release',{language,per_listener,reuse_checks,checks,ids,human_reviewed:true,scene})
+  if(!reuse_checks){
+   cards().forEach(checkRecorder.dispose)
+   $('#questions').replaceChildren()
+   editLanguage=''
+  }
   message('Saved private selection. Launch permissions are unchanged.');await refreshDesk()
  }finally{
   controls.inert=false

@@ -8,3 +8,14 @@ sentence.txt
 
 .vercel/
 .vercel
+
+BhaavCheck-*-private-draft*.json
+BhaavCheck-*-Checks.json
+BhaavCheck-Check-Sheets/
+*-check-*.wav
+BhaavCheck-Speaker-Kits/
+BhaavCheck-*-speaker*.html
+BhaavCheck-*-speaker*.txt
+BhaavCheck-FLEURS/
+BhaavCheck-*-listening-review*.json
+BhaavCheck-*-listen*.html

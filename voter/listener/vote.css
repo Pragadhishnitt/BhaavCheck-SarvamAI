@@ -54,3 +54,9 @@ h2{font-size:19px;line-height:1.7;overflow-wrap:anywhere}
 #nativePrompt{font-weight:550;color:var(--ink);margin:12px 0}
 #copyCheck{font-size:14px;margin-bottom:16px}
 #notice button{margin-top:10px}
+#credit{margin:-6px 0 14px}
+#credit a{color:#95350f;text-underline-offset:3px}
+.checkInput label{font-size:14px;font-weight:520;color:var(--muted);line-height:1.65}
+.checkInput input{display:block;width:100%;min-width:0;min-height:54px;padding:10px 14px;margin:9px 0 3px;border:1px solid #898792;border-radius:12px;background:white;color:var(--ink);font-size:20px;font-variant-numeric:tabular-nums}
+.checkInput input:disabled{background:#f4f2ee;border-color:var(--line)}
+#answers:has(.checkInput) legend{letter-spacing:normal;line-height:1.6;overflow-wrap:anywhere}

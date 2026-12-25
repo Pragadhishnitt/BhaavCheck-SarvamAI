@@ -164,9 +164,31 @@ th{position:sticky;top:0;background:#f5f3ee;color:#525167}
 #deskTabs{margin-bottom:14px}
 @media(max-width:980px){.top{height:auto;flex-wrap:wrap;padding-block:12px}nav{order:3;width:100%}}
 
-.checkCard{border:1px solid var(--line);border-radius:12px;padding:14px;overflow-wrap:anywhere}
+.checkCard{border:1px solid var(--line);border-radius:14px;padding:15px;overflow-wrap:anywhere;margin:0}
+.checkCard.hasTake>summary,#recordingCount{color:var(--green)}
+.checkCard[open]{border-color:#c9c8bf}
+.checkCard summary{font-size:15px}
+.draftNote{margin:0;font-size:13px}
+.checkRecorder{grid-column:1/-1;min-width:0;display:grid;gap:8px;padding:14px;background:#f6f5f0;border-radius:12px}
+.checkRecorder small:empty{display:none}
+.checkRecorder .tools{gap:6px 14px;min-width:0}
+.checkRecorder .record{min-height:44px;padding:10px 17px;display:flex;align-items:center;gap:9px;font-size:15px}
+.checkRecorder .record:before{content:'';width:11px;height:11px;border-radius:50%;background:#ff8463}
+.checkRecorder.capturing .record{background:#af361d}
+.checkRecorder.capturing .record:before{border-radius:2px;background:white}
+.checkRecorder audio{width:100%;max-width:560px;min-width:0;height:44px}
+.checkRecorder a{color:var(--ink);text-underline-offset:3px;font-size:14px}
+.checkRecorder meter{width:90px;height:18px}
+.micTime{font-variant-numeric:tabular-nums;font-size:14px}
+.checkRecorder[inert]{opacity:.55}
+.checkCard{scroll-margin-top:18px}
+.checkCard:last-child .nextLine{display:none}
+.checkRecorder .nextLine{color:var(--green);background:#e4eee6;margin-left:auto}
+.checkRecorder .nextLine:hover{background:#d3e7d9}
 .checkCard .stack{grid-template-columns:repeat(2,minmax(0,1fr))}
-.checkCard label:first-of-type,.checkCard label:nth-of-type(2),.checkCard label:last-of-type,.promptLine{grid-column:1/-1}
-.promptLine{line-height:1.65;color:var(--ink)}
+.checkCard .draftNote{grid-column:1/-1;font-weight:620}
+.checkCard label:has(.promptLine),.checkCard label:has(.prompt){grid-column:1/-1}
+.checkCard textarea{field-sizing:content;min-height:80px;max-height:40vh}
+.checkCard .promptLine{min-height:96px;font-size:19px;line-height:1.7;color:var(--ink);margin:0}
 #checkEditor input[type=file]{display:block;max-width:100%;margin-top:8px}
 @media(max-width:520px){.checkCard .stack{grid-template-columns:1fr}}

@@ -4,6 +4,7 @@ import hmac
 import secrets
 import logging
 import re
+import unicodedata
 from urllib.parse import urlparse
 import io
 import os
@@ -38,20 +39,52 @@ LANGUAGES = {
     "od": ("Odia", "ଓଡ଼ିଆ"),
 }
 Identifier = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
-Choice = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)
-]
+AnswerKind = Literal["number", "time"]
+
+
+def normalize_answer(value: str, kind: AnswerKind) -> str:
+    """Compare exact whole numbers or clock minutes across decimal scripts."""
+    text = "".join(
+        str(unicodedata.decimal(c)) if c.isdecimal() else c
+        for c in value.strip().lower()
+    )
+    if kind == "number":
+        if not re.fullmatch(r"[0-9]{1,9}", text):
+            raise ValueError("Enter a whole number.")
+        return str(int(text))
+    match = re.fullmatch(r"([0-9]{1,2})[:.]([0-5][0-9])(?:\s*([ap])\.?m\.?)?", text)
+    if not match:
+        raise ValueError("Enter a time with hours and minutes.")
+    hour, minute, suffix = match.groups()
+    hour = int(hour)
+    if suffix:
+        if not 1 <= hour <= 12:
+            raise ValueError("Invalid clock hour.")
+        hour = hour % 12 + (12 if suffix == "p" else 0)
+    if hour > 23:
+        raise ValueError("Invalid clock hour.")
+    return f"{hour:02}:{minute}"
+
+
+class FleursSource(BaseModel, extra="forbid"):
+    """Private provenance for a converted recording from the FLEURS dev split."""
+
+    locale: str = Field(pattern=r"^[a-z]{2}_in$")
+    file: str = Field(pattern=r"^[0-9]{1,24}\.wav$")
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class Question(BaseModel, extra="forbid"):
-    question: Choice
-    choices: list[Choice] = Field(min_length=4, max_length=4)
-    answer: int = Field(ge=0, le=3, strict=True)
+    fleurs: FleursSource | None = None
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)
+    ]
+    kind: AnswerKind
+    answer: str = Field(min_length=1, max_length=32, strict=True)
 
     @model_validator(mode="after")
-    def distinct_options(self):
-        if len({" ".join(c.casefold().split()) for c in self.choices}) != 4:
-            raise ValueError("Provide four different choices.")
+    def validate_key(self):
+        self.answer = normalize_answer(self.answer, self.kind)
         return self
 
 
@@ -69,6 +102,9 @@ class Study(BaseModel, extra="forbid"):
 
     @model_validator(mode="after")
     def distinct_material(self):
+        locale = ("or" if self.language == "od" else self.language) + "_in"
+        if any(item.fleurs and item.fleurs.locale != locale for item in self.checks):
+            raise ValueError("Recording does not match this language.")
         ids = self.clips + [item.recording for item in self.checks]
         if len(set(ids)) != len(ids):
             raise ValueError("Each recording must be distinct.")
@@ -83,7 +119,7 @@ class Study(BaseModel, extra="forbid"):
     def draw_checks(self):
         rng = secrets.SystemRandom()
         return [
-            dict(pick=i, order=rng.sample(range(4), 4), step=secrets.token_hex(16))
+            dict(pick=i, step=secrets.token_hex(16))
             for i in rng.sample(range(len(self.checks)), CHECK_COUNT)
         ]
 
@@ -142,6 +178,11 @@ def configuration(lang="ta"):
                 ).fetchone()
                 manifest = row["manifest"] if row else ""
         study = Study.model_validate_json(manifest)
+        if study.language != lang and (
+            "language" in study.model_fields_set
+            or any(item.fleurs for item in study.checks)
+        ):
+            raise ValueError("Mismatched language.")
         study.language = lang
         if len(study.clips) < study.size or not study.human_reviewed:
             missing.append("enough study clips and reviewed human checks")

@@ -119,7 +119,12 @@ player.onended = () => {
   play.ariaLabel = $('#hint').textContent = 'Replay';
   draw();
 };
-round.onchange = () => { next.disabled = busy || !round.elements.answer.value; };
+function updateNext() {
+  const answer = round.elements.answer;
+  next.disabled = busy || $('#answers').disabled || !answer?.value ||
+    (state.stage === 'check' && !answer.validity.valid);
+}
+round.oninput = round.onchange = updateNext;
 
 async function show(data) {
   state = data;
@@ -140,30 +145,45 @@ async function show(data) {
     return;
   }
   const check = data.stage === 'check';
+  $('#credit').hidden = !check || data.credit !== 'fleurs';
   round.reset();
   round.hidden = false;
   $('#number').textContent = check ? 'Check ' + data.number + ' of ' + data.checks : 'Clip ' + data.number + ' of ' + data.total;
   $('progress').hidden = check;
   $('progress').max = data.total;
   $('progress').value = check ? 0 : data.number - 1;
-  $('#round h1').textContent = check ? 'Listen and choose' : 'Listen to the voice';
+  $('#round h1').textContent = check ? 'Listen and answer' : 'Listen to the voice';
   $('#answers legend').textContent = check ? data.question : 'What emotion do you hear?';
   const options = $('#answers div');
-  options.className = check && data.choices.some(text => text.length > 18) ? 'stack' : 'grid';
   options.replaceChildren();
-  const labels = data.choices || ['Happy','Sad','Angry','Fear','Neutral','Can’t tell'];
-  labels.forEach((text,i) => {
-    const label = document.createElement('label'), input = document.createElement('input');
-    Object.assign(input,{type:'radio',name:'answer',required:true,value:check ? i : ['happy','sad','angry','fear','neutral','unsure'][i]});
-    label.append(input, text);
-    if (!check && typeof lexicon !== 'undefined' && lexicon[lang]) {
-      const translation=document.createElement('small');
-      translation.lang=lang==='od'?'or':lang;
-      translation.textContent=lexicon[lang][i+1];
-      label.append(translation);
-    }
+  options.className = check ? 'checkInput' : 'grid';
+  if (check) {
+    const clock = data.kind === 'time';
+    const input = document.createElement('input'), label = document.createElement('label');
+    Object.assign(input,{type:clock?'time':'text',name:'answer',required:true,
+      autocomplete:'off',spellcheck:false,enterKeyHint:'done'});
+    if (clock) input.step = '60';
+    else Object.assign(input,{inputMode:'numeric',maxLength:9,pattern:/\p{Nd}{1,9}/u.source});
+    const native = document.createElement('span');
+    native.lang = lang === 'od' ? 'or' : lang;
+    native.textContent = checkHints[lang][clock ? 1 : 0];
+    label.append(native, clock ? ' · Enter the time' : ' · Enter digits only', input);
     options.append(label);
-  });
+  } else {
+    const labels = ['Happy','Sad','Angry','Fear','Neutral','Can’t tell'];
+    labels.forEach((text,i) => {
+      const label = document.createElement('label'), input = document.createElement('input');
+      Object.assign(input,{type:'radio',name:'answer',required:true,value:['happy','sad','angry','fear','neutral','unsure'][i]});
+      label.append(input, text);
+      if (typeof lexicon !== 'undefined' && lexicon[lang]) {
+        const translation=document.createElement('small');
+        translation.lang=lang==='od'?'or':lang;
+        translation.textContent=lexicon[lang][i+1];
+        label.append(translation);
+      }
+      options.append(label);
+    });
+  }
   $('#flags').hidden = check;
   play.ariaLabel = 'Play';
   $('#answers').disabled = $('#flags').disabled = play.disabled = next.disabled = true;
@@ -204,8 +224,10 @@ async function submit(body) {
     }
     warn(error.status ? error.message : 'Connection lost. Retry or refresh to resume.');
     if (state.stage === 'join') turnstile.reset(challenge);
-    else next.disabled = false;
-  } finally { busy = false; }
+  } finally {
+    busy = false;
+    if (!round.hidden) updateNext();
+  }
 }
 join.onsubmit = event => {
   event.preventDefault();
@@ -215,8 +237,9 @@ join.onsubmit = event => {
 };
 round.onsubmit = event => {
   event.preventDefault();
+  if (busy || next.disabled || $('#answers').disabled) return;
   const fields = new FormData(round);
-  submit(state.stage === 'check' ? {step:state.step,choice:Number(fields.get('answer'))} :
+  submit(state.stage === 'check' ? {step:state.step,response:fields.get('answer')} :
     {step:state.step,emotion:fields.get('answer'),robotic:fields.has('robotic'),wrong_word:fields.has('wrong')});
 };
 request('/api/state').then(show).catch(error => {

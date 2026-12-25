@@ -22,17 +22,17 @@ CHECKS = [
     dict(
         recording=f"{i + 500:032x}",
         question=f"Question {i}",
-        choices=["a", "b", "c", "d"],
-        answer=i,
+        kind="time" if i == 0 else "number",
+        answer="08:45" if i == 0 else str(i),
     )
     for i in range(4)
 ]
 
 
-def check_choice(state, correct=True):
-    value = next(item for item in CHECKS if item["question"] == state["question"])
-    text = value["choices"][(value["answer"] + int(not correct)) % 4]
-    return state["choices"].index(text)
+def check_answer(state, correct=True):
+    item = next(item for item in CHECKS if item["question"] == state["question"])
+    assert item["kind"] == state["kind"]
+    return item["answer"] if correct else ("11:25" if item["kind"] == "time" else "99")
 
 
 PROFILE = dict(
@@ -181,7 +181,7 @@ def passed(client, clock, correct=True):
             "step",
             "audio",
             "total",
-            "choices",
+            "kind",
             "question",
             "number",
             "checks",
@@ -194,7 +194,7 @@ def passed(client, clock, correct=True):
         state = client.post(
             "/api/check",
             json=dict(
-                step=state["step"], choice=check_choice(state, correct or number == 2)
+                step=state["step"], response=check_answer(state, correct or number == 2)
             ),
         ).json()
     return state
@@ -206,7 +206,7 @@ def test_language_checks_resume_replay_and_failure(study, monkeypatch):
     assert first["number"] == 1 and first["stage"] == "check"
     heard = []
     monkeypatch.setattr(b, "recording", lambda key: (heard.append(key) or b"audio", 2))
-    body = dict(step=first["step"], choice=check_choice(first))
+    body = dict(step=first["step"], response=check_answer(first))
     assert client.post("/api/check", json=body).status_code == 425
     assert client.get(first["audio"]).is_success
     assert client.get(first["audio"]).is_success
@@ -222,7 +222,7 @@ def test_language_checks_resume_replay_and_failure(study, monkeypatch):
     assert second["question"] != first["question"]
     assert client.get(first["audio"]).status_code == 409
     resumed = client.get("/api/state").json()
-    assert resumed["step"] == second["step"] and resumed["choices"] == second["choices"]
+    assert resumed["step"] == second["step"] and resumed["kind"] == second["kind"]
     assert (
         client.post(
             "/api/vote", json=dict(step=second["step"], emotion="sad")
@@ -233,7 +233,8 @@ def test_language_checks_resume_replay_and_failure(study, monkeypatch):
     assert heard[2] != heard[0]
     study[0] += 2
     assert client.post(
-        "/api/check", json=dict(step=second["step"], choice=check_choice(second, False))
+        "/api/check",
+        json=dict(step=second["step"], response=check_answer(second, False)),
     ).json() == {"stage": "failed"}
     assert client.get(second["audio"]).status_code == 409
     with b.transaction() as run:
@@ -254,7 +255,9 @@ def test_language_check_failure_burst_is_temporary(study, monkeypatch):
             study[0] += 2
             state = client.post(
                 "/api/check",
-                json=dict(step=state["step"], choice=check_choice(state, number == 2)),
+                json=dict(
+                    step=state["step"], response=check_answer(state, number == 2)
+                ),
             ).json()
         assert state == {"stage": "failed"}
     assert start(browser(), "limited").status_code == 429
@@ -270,12 +273,17 @@ def test_routes_and_gates(study, monkeypatch):
         "/lab",
         "/api/experiment/reveal",
         "/static/studio.js",
+        "/static/check-recorder.js",
+        "/static/check-capture.js",
         "/openapi.json",
         "/.env",
     ]:
         assert c.get(route).status_code == 404
     assert c.get("/api/state?lang=hi").status_code == 403
-    assert c.get("/vote?lang=ta").is_success
+    page = c.get("/vote?lang=ta")
+    assert page.is_success
+    assert "microphone=()" in page.headers["permissions-policy"]
+    assert "check-recorder" not in page.text
     with b.transaction() as run:
         run("update experiments set is_mock=? where id=?", True, ROUNDS[0])
     assert c.get("/api/state").status_code == 403
@@ -607,7 +615,7 @@ def test_round_size_and_check_bank_gates(study, monkeypatch):
         CHECKS[:3],
         CHECKS[:3] + [CHECKS[0]],
         CHECKS[:3] + [dict(CHECKS[3], recording=ROUNDS[0])],
-        CHECKS[:3] + [dict(CHECKS[3], choices=["a", "a", "b", "c"])],
+        CHECKS[:3] + [dict(CHECKS[3], answer="not a number")],
     ):
         monkeypatch.setenv("TA_STUDY", json.dumps(dict(raw, checks=checks)))
         assert browser().get("/api/state").status_code == 403
@@ -724,7 +732,7 @@ def test_review_to_release_to_findings(study, monkeypatch, request, per_listener
             assert resumed["step"] == state["step"] and resumed["total"] == per_listener
         assert c.get(state["audio"] + "?lang=ml").is_success
         study[0] += 3
-        fields = {"choice": check_choice(state)} if i <= 0 else {"emotion": "unsure"}
+        fields = {"response": check_answer(state)} if i <= 0 else {"emotion": "unsure"}
         state = c.post(
             "/api/" + state["stage"] + "?lang=ml",
             json=dict(step=state["step"], **fields),
@@ -738,3 +746,142 @@ def test_review_to_release_to_findings(study, monkeypatch, request, per_listener
     assert len(heard) == len(set(heard)) == per_listener
     assert set(heard).issubset(pool_ids)
     assert not research.report("ta")["total"]["votes"]
+
+
+@pytest.mark.parametrize("zero", list("0௦०൦౦೦০૦੦୦"))
+def test_decimal_scripts(zero):
+    def native(text):
+        return "".join(chr(ord(zero) + int(c)) if c.isdecimal() else c for c in text)
+
+    assert b.normalize_answer(native("0042"), "number") == "42"
+    assert b.normalize_answer(native("9:05"), "time") == "09:05"
+    assert b.normalize_answer(native("9.05 PM"), "time") == "21:05"
+
+
+def test_format_validation_and_private_responses(study):
+    assert b.normalize_answer("12:00 am", "time") == "00:00"
+    assert b.normalize_answer("12:15 p.m.", "time") == "12:15"
+    assert b.normalize_answer(" 00 ", "number") == "0"
+    for value, kind in [
+        ("", "number"),
+        ("3.5", "number"),
+        ("-1", "number"),
+        ("1e5", "number"),
+        ("25:10", "time"),
+        ("1:65", "time"),
+        ("00:00 pm", "time"),
+        ("9", "time"),
+    ]:
+        with pytest.raises(ValueError):
+            b.normalize_answer(value, kind)
+    c = browser()
+    first = start(c).json()
+    assert "choices" not in first and "answer" not in first
+    assert c.get(first["audio"]).is_success
+    study[0] += 3
+    for params in (
+        {"choice": 1},
+        {"response": 1},
+        {"response": "x"},
+        {"response": "1", "kind": "number"},
+    ):
+        assert (
+            c.post("/api/check", json={"step": first["step"], **params}).status_code
+            == 422
+        )
+    assert c.get("/api/state").json()["step"] == first["step"]
+    for state_number in (1, 2):
+        state = c.get("/api/state").json()
+        assert state["number"] == state_number
+        assert c.get(state["audio"]).is_success
+        study[0] += 3
+        response = check_answer(state).translate(
+            str.maketrans("0123456789", "௦௧௨௩௪௫௬௭௮௯")
+        )
+        result = c.post(
+            "/api/check", json=dict(step=state["step"], response=response)
+        ).json()
+    assert result["stage"] == "vote"
+    with b.transaction() as run:
+        assignments = json.loads(
+            run("select choices from listeners").fetchone()["choices"]
+        )
+        assert all(set(item) == {"pick", "step"} for item in assignments)
+
+
+def test_old_or_mismatched_manifest_stays_closed(study, monkeypatch):
+    c = browser()
+    config = json.loads(os.environ["TA_STUDY"])
+    monkeypatch.setenv("TA_STUDY", json.dumps(dict(config, language="hi")))
+    assert c.get("/api/state").status_code == 403
+    old = config["checks"][0]
+    old.pop("kind")
+    old.update(choices=["1", "2", "3", "4"], answer=1)
+    monkeypatch.setenv("TA_STUDY", json.dumps(config))
+    assert c.get("/api/state").status_code == 403
+    assert 'lang="or"' in c.get("/vote?lang=od").text
+
+
+def test_fleurs_requires_review_for_exact_audio_and_question():
+    import base64
+    import hashlib
+    from fastapi import HTTPException
+    from app import lab, preparation
+
+    items = []
+    for i in range(4):
+        wav = lab.placeholder(i)
+        digest = hashlib.sha256(wav).hexdigest()
+        question = f"Number {i}?"
+        items.append(
+            dict(
+                question=question,
+                kind="number",
+                answer=str(i),
+                recording=base64.b64encode(wav).decode(),
+                fleurs=dict(file=f"{i}.wav", locale="or_in", sha256=digest),
+                review=dict(
+                    sha256=digest, question=question, answer=str(i), clear=True
+                ),
+            )
+        )
+    m = preparation.Manifest(
+        language="od", checks=items, ids=ROUNDS, human_reviewed=True
+    )
+    checks, uploads = preparation.prepare_checks(m)
+    assert len(uploads) == 4
+    assert all(c.fleurs and "review" not in c.model_dump() for c in checks)
+    b.Study(language="od", clips=ROUNDS, checks=checks, human_reviewed=True)
+    with pytest.raises(ValueError):
+        b.Study(language="hi", clips=ROUNDS, checks=checks, human_reviewed=True)
+    for field, value in [
+        ("review", None),
+        ("review.clear", False),
+        ("review.answer", "7"),
+        ("review.sha256", "a" * 64),
+        ("question", "Changed question"),
+        ("recording", items[2]["recording"]),
+    ]:
+        candidate = m.model_copy(deep=True)
+        item = candidate.checks[0]
+        if "." in field:
+            setattr(item.review, field.split(".")[1], value)
+        else:
+            setattr(item, field, value)
+        with pytest.raises(HTTPException, match="review"):
+            preparation.prepare_checks(candidate)
+
+
+def test_credit_exposes_no_source_identifiers(study, monkeypatch):
+    config = json.loads(os.environ["TA_STUDY"])
+    for i, item in enumerate(config["checks"]):
+        item["fleurs"] = dict(file=f"{i}.wav", locale="ta_in", sha256="e" * 64)
+    monkeypatch.setenv("TA_STUDY", json.dumps(config))
+    c = browser()
+    state = start(c).json()
+    assert state["credit"] == "fleurs"
+    assert "answer" not in state and "fleurs" not in state
+    assert all(
+        term not in json.dumps(state) for term in [".wav", "sha256", "ta_in", "review"]
+    )
+    assert "creativecommons.org/licenses/by/4.0/" in c.get("/vote").text

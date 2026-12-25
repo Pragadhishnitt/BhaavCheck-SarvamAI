@@ -1,0 +1,195 @@
+// Optional browser test. Run with Playwright and Chromium installed, from the repo root.
+// Only a disposable loopback origin and Chromium's built-in test microphone are used.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const http = require('node:http')
+const {chromium} = require('playwright')
+
+const languages = ['ta','hi','ml','te','kn','bn','mr','gu','pa','od']
+const library = {
+  languages: Object.fromEntries(languages.map(code => [code+'-IN',{name:code,native:code,voices:[]}])),
+  clips: Array.from({length:12}, (_,i) => ({
+    id:i.toString(16).padStart(32,'0'), created_at:'2026-01-01', voice:'test', experiment_id:'test', language:'ta-IN', source:'studio',
+    status:'ready', active:true, reviewed:true, sentence:'Test', take_no:1, duration:3,
+    intended_emotion:i%2?'happy':'sad', flags:[], warnings:[], missing:[], extra:[]
+  }))
+}
+const prompts = Array.from({length:4}, (_,i) => ({
+  line:'Read line '+i, question:'Question '+i, choices:['1','2','7:45','௪'], answer:i+1
+}))
+const sheet = {name:'questions.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({language:'ta',checks:prompts}))}
+const server = http.createServer((req,res) => {
+  const file = req.url==='/admin' ? 'studio.html' : req.url.match(/^\/static\/([a-z-]+\.(?:css|js|svg))$/)?.[1]
+  if(!file || !fs.existsSync('app/static/'+file)) return res.writeHead(404).end()
+  res.setHeader('Content-Security-Policy', "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'")
+  res.setHeader('Content-Type', {html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'}[file.split('.').pop()])
+  res.end(fs.readFileSync('app/static/'+file))
+})
+
+async function run(){
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  const host='http://127.0.0.1:'+server.address().port
+  const browser=await chromium.launch({
+    executablePath:process.env.CHROME_PATH,
+    args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']
+  })
+  try {
+    const page=await browser.newPage({viewport:{width:360,height:740},isMobile:true})
+    page.setDefaultTimeout(8000)
+    const errors=[], submissions=[]
+    page.on('pageerror',e=>errors.push(e.message))
+    await page.addInitScript(()=>{
+      const get=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      window.tracks=[]
+      navigator.mediaDevices.getUserMedia=async options=>{
+        if(window.deny) throw new DOMException('blocked','NotAllowedError')
+        const stream=await get(options)
+        window.tracks.push(...stream.getTracks())
+        return stream
+      }
+    })
+    await page.route('**/api/admin/**',route=>{
+      const req=route.request(), path=req.url().split('/').at(-1)
+      if(req.method()!=='GET') submissions.push(req.postDataJSON())
+      const data={session:{owner:true},library,local:[],preparation:{
+        sources:[],drafts:[],invites:[],items:[],releases:[],enabled:[]
+      },release:{count:12}}
+      if(!(path in data))return route.fulfill({status:404})
+      return route.fulfill({json:data[path]})
+    })
+    await page.goto(host+'/admin')
+    await page.locator('nav [data-tab=languages]').click()
+    await page.locator('[data-panel=launchPanel]').click()
+    const cards=page.locator('.checkCard'), first=cards.first()
+    await first.waitFor()
+    for(const code of languages){
+      await page.selectOption('#releaseLang',code+'-IN')
+      assert.equal(await cards.locator('.record').count(),4)
+      assert(await first.locator('.record').isEnabled())
+    }
+    await page.selectOption('#releaseLang','ta-IN')
+    await page.locator('#checkSheet').setInputFiles(sheet)
+    await page.getByText(/Older format loaded/).waitFor()
+    assert.equal(await first.locator('.promptLine').inputValue(),prompts[0].line)
+    assert.equal(await cards.nth(2).locator('.answerKind').inputValue(),'time')
+    assert.equal(await cards.nth(2).locator('.answerKey').inputValue(),'07:45')
+    const stopped=()=>page.evaluate(()=>tracks.every(t=>t.readyState==='ended'))
+    assert.equal(await page.evaluate(()=>tracks.length),0)
+    await page.evaluate(()=>window.deny=true)
+    await first.locator('.record').click()
+    await first.getByText(/Microphone blocked/).waitFor()
+    assert(await first.locator('.chooseWav').isEnabled())
+    await page.evaluate(()=>window.deny=false)
+    const record=async card=>{
+      await card.locator('.record').click()
+      await card.getByText('Stop',{exact:true}).waitFor()
+      assert(await page.locator('#release').isDisabled())
+    }
+    await page.locator('#releaseItems').getByText('Select all').click()
+    for(let i=0;i<4;i++){
+      const card=cards.nth(i)
+      if(i)await cards.nth(i-1).locator('.nextLine').click()
+      await record(card)
+      await page.waitForFunction(ms=>Number(document.querySelector('.capturing .micTime').textContent.split(' ')[0])>=ms,0.9+i*0.3)
+      await card.locator('.record').click()
+      await card.locator('audio').waitFor()
+      assert(await stopped())
+      assert(await page.evaluate(()=>innerWidth>=document.documentElement.scrollWidth))
+    }
+    await first.locator('summary').click()
+    const preview=first.locator('audio'), previous=await preview.getAttribute('src')
+    await preview.evaluate(audio=>audio.play())
+    assert(await preview.evaluate(audio=>audio.duration>0 && !audio.paused))
+    await record(first)
+    await first.getByText('Cancel',{exact:true}).click()
+    assert.equal(await preview.getAttribute('src'),previous)
+    assert(await stopped())
+    await record(first)
+    await page.selectOption('#releaseLang','hi-IN')
+    assert(await stopped())
+    assert.equal(await cards.locator('audio[src]').count(),0)
+    await page.selectOption('#releaseLang','ta-IN')
+    assert.equal(await preview.getAttribute('src'),previous)
+    assert.equal(await page.locator('#releaseItems input:checked').count(),12)
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith('/preparation')),page.click('#syncDesk')])
+    assert.equal(await preview.getAttribute('src'),previous)
+    await page.check('#humanOK')
+    await record(first)
+    await page.waitForFunction(()=>parseFloat(document.querySelector('.capturing .micTime').textContent)>2.1)
+    await first.locator('.record').click()
+    await preview.waitFor()
+    assert.notEqual(await preview.getAttribute('src'),previous)
+    assert(!(await page.isChecked('#humanOK')))
+    assert(await stopped())
+    assert.equal(submissions.length,0)
+    const [download]=await Promise.all([page.waitForEvent('download'),page.click('#backupChecks')])
+    const draft={name:download.suggestedFilename(),mimeType:'application/json',buffer:fs.readFileSync(await download.path())}
+    const saved=JSON.parse(draft.buffer.toString('utf8'))
+    assert.equal(saved.checks.length,4)
+    assert.equal(saved.format,'bhaavcheck-audio-draft-v2')
+    assert.equal(saved.checks[0].line,prompts[0].line)
+    assert(!saved.checks.some(c=>'choices' in c))
+    const oldBackup={...draft,buffer:Buffer.from(JSON.stringify({language:'ta',format:'bhaavcheck-audio-draft-v1',
+      checks:prompts.map((p,i)=>({...p,recording:saved.checks[i].recording}))}))}
+    page.once('dialog',dialog=>dialog.accept())
+    await page.locator('#checkSheet').setInputFiles(oldBackup)
+    await page.getByText(/Older format loaded/).waitFor()
+    assert.equal(await cards.locator('audio[src]').count(),4)
+    await page.selectOption('#releaseLang','ml-IN')
+    await page.locator('#checkSheet').setInputFiles(draft)
+    await page.getByText(/Choose a valid question sheet/).waitFor()
+    assert.equal(await cards.locator('audio[src]').count(),0)
+    await page.selectOption('#releaseLang','ta-IN')
+    await page.check('#humanOK')
+    page.once('dialog',dialog=>dialog.accept())
+    await page.locator('#checkSheet').setInputFiles(draft)
+    await page.getByText(/Draft restored/).waitFor()
+    assert(!(await page.isChecked('#humanOK')))
+    assert.equal(await cards.locator('audio[src]').count(),4)
+    assert.equal(submissions.length,0)
+    const reference=checks=>({...sheet,buffer:Buffer.from(JSON.stringify({language:'ta',checks}))})
+    const keys=saved.checks.map(({line,question,kind,answer})=>({line,question,kind,answer}))
+    keys[3].answer='4'
+    keys[0].answer='0'
+    const previousURL=await preview.getAttribute('src')
+    await page.locator('#checkSheet').setInputFiles([reference(keys),draft])
+    await page.getByText(/Review line 1/).waitFor()
+    assert.equal(await preview.getAttribute('src'),previousURL)
+    keys[0].answer='1'
+    page.once('dialog',dialog=>dialog.accept())
+    await page.locator('#checkSheet').setInputFiles([draft,reference(keys)])
+    await page.getByText(/All answers and scripts match/).waitFor()
+    assert(!(await page.isChecked('#humanOK')))
+    await page.check('#humanOK')
+    page.once('dialog',dialog=>dialog.accept())
+    await page.click('#release')
+    await page.getByText(/Saved private selection/).waitFor()
+    assert.equal(submissions.length,1)
+    assert.equal(submissions[0].checks.length,4)
+    for(const [i,check] of submissions[0].checks.entries()){
+      assert.equal(check.answer,['1','2','07:45','௪'][i])
+      assert.equal(check.kind,i===2?'time':'number')
+      assert(!('choices' in check))
+      assert(!('line' in check))
+      assert(saved.checks[i].recording===check.recording)
+      const wav=Buffer.from(check.recording,'base64')
+      assert.equal(wav.toString('ascii',0,4),'RIFF')
+      assert.equal(wav.toString('ascii',8,12),'WAVE')
+      assert.equal(wav.readUInt32LE(40),wav.length-44)
+      assert.equal(wav.readUInt16LE(20),1)
+      assert.equal(wav.readUInt16LE(22),1)
+      assert.equal(wav.readUInt16LE(34),16)
+      assert(wav.length<=4000000)
+    }
+    // Changing the input method after a save must also work without the microphone.
+    const fallback=first.locator('input.wav')
+    await fallback.setInputFiles({name:'invalid.wav',mimeType:'audio/wav',buffer:Buffer.from('invalid')})
+    await first.getByText(/This file is not a WAV/).waitFor()
+    await fallback.setInputFiles({name:'previous.wav',mimeType:'audio/wav',buffer:Buffer.from(saved.checks[0].recording,'base64')})
+    await first.locator('audio[src]').waitFor()
+    assert.equal(submissions.length,1)
+    assert.deepEqual(errors,[])
+    console.log('Recorder passed for all language menus, four captures, playback, permission denial, retakes, cancellation, language isolation, draft backup, restoration and private save.')
+  } finally { await browser.close() }
+}
+run().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>server.close())
