@@ -478,6 +478,7 @@ def test_scene_pool_separation(study, monkeypatch):
     c = browser()
     data = passed(c, study)
     assert data["total"] == 2 and "scene" not in data
+    assert all("scene" not in name and "public" not in name for name in c.cookies.keys())
     for _ in range(2):
         assert c.get(data["audio"]).is_success
         study[0] += 3

@@ -90,13 +90,16 @@ def asset(asset: Literal["vote.js", "vote.css", "icon.svg", "languages.js"]):
     return FileResponse(UI / asset)
 
 
+def cookie_name(cohort):
+    # Keep the pool and release type out of browser-visible headers.
+    return COOKIE + "-" + b.fingerprint("session:" + cohort)[:24]
+
+
 def context(request: Request, lang: str = "ta"):
     study, missing = b.configuration(lang)
     if missing or request.url.hostname != os.environ["VOTER_HOST"]:
         raise HTTPException(403, CLOSED)
     release = os.environ[f"{lang.upper()}_RELEASE"]
-    cookie = COOKIE + "-" + lang + "-" + release + ("-scene" if study.scene else "")
-    sid = b.unpack(request.cookies.get(cookie), cookie, 86400)
     if release == "pilot" and not secrets.compare_digest(
         request.headers.get("x-pilot", "").encode(),
         os.environ[f"{lang.upper()}_PILOT_KEY"].encode(),
@@ -107,6 +110,8 @@ def context(request: Request, lang: str = "ta"):
         + ("-scene-" if study.scene else "-study-")
         + b.fingerprint(study.model_dump_json())
     )
+    cookie = cookie_name(cohort)
+    sid = b.unpack(request.cookies.get(cookie), cookie, 86400)
     if request.url.path != "/api/state" and not sid:
         raise HTTPException(409, STALE)
     sid = sid or uuid4().hex
@@ -229,14 +234,7 @@ def view(run, ctx):
 
 @app.get("/api/state")
 def state(request: Request, response: Response, ctx=Depends(context)):
-    cookie = (
-        COOKIE
-        + "-"
-        + ctx[2].language
-        + "-"
-        + ctx[1].split("-")[0]
-        + ("-scene" if ctx[2].scene else "")
-    )
+    cookie = cookie_name(ctx[1])
     if not b.unpack(request.cookies.get(cookie), cookie, 86400):
         response.set_cookie(
             cookie,
