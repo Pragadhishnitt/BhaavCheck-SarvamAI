@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app import lab, store, studio
-from voter.ballot import LANGUAGES, Study
+from voter.ballot import LANGUAGES, RoundSize, Study
 
 router = APIRouter()
 
@@ -397,6 +397,24 @@ def revoke(digest: str):
     return {}
 
 
+def release_summaries():
+    # Keep the answer key and private object IDs out of the dashboard response.
+    summaries = []
+    for row in store.rows("select language,updated_at,manifest from study_releases"):
+        raw = row.pop("manifest")
+        try:
+            study = Study.model_validate_json(raw)
+            row.update(
+                pool_size=len(study.clips),
+                per_listener=study.per_listener,
+                round_size=study.size,
+            )
+        except ValueError:
+            row["invalid"] = True
+        summaries.append(row)
+    return summaries
+
+
 @router.get("/preparation")
 def preparation():
     return json.loads(
@@ -413,9 +431,7 @@ def preparation():
                     items=store.rows(
                         "select * from review_items order by decided_at desc"
                     ),
-                    releases=store.rows(
-                        "select language,updated_at from study_releases"
-                    ),
+                    releases=release_summaries(),
                     enabled=[
                         k for k in ("MAYURA", "PRISM", "CHAT") if studio.enabled(k)
                     ],
@@ -434,6 +450,7 @@ class Manifest(BaseModel):
     recording: str = Field(max_length=5400000)
     human_reviewed: bool
     scene: str | None = None
+    per_listener: RoundSize = 12
 
 
 @router.post("/release")
@@ -448,6 +465,7 @@ def prepare(data: Manifest):
             recording=key,
             human_reviewed=True,
             scene=data.scene,
+            per_listener=data.per_listener,
             language=data.language,
         )
         raw = base64.b64decode(data.recording, validate=True)
@@ -459,6 +477,10 @@ def prepare(data: Manifest):
     require(
         len(set(study.clips)) == len(study.clips)
         and len({v.casefold() for v in study.choices}) == 4
+    )
+    require(
+        len(study.clips) >= study.size,
+        f"Select at least {study.size} reviewed clips for this round.",
     )
     from voter.main import candidates
 
@@ -477,7 +499,7 @@ def prepare(data: Manifest):
         """insert into study_releases values(?,?,?) on conflict(language)
        do update set manifest=excluded.manifest,updated_at=excluded.updated_at""",
         data.language,
-        study.model_dump_json(),
+        study.manifest_json(),
         studio.now(),
     )
     return {"count": len(rows)}

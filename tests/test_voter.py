@@ -35,7 +35,8 @@ def browser():
 
 
 @pytest.fixture
-def study(monkeypatch, tmp_path):
+def study(monkeypatch, tmp_path, request):
+    pool_ids = getattr(request, "param", ROUNDS)
     for key in (
         "VOTER_DATABASE_URL",
         "TURNSTILE_SITE_KEY",
@@ -108,7 +109,7 @@ def study(monkeypatch, tmp_path):
 
         monkeypatch.setattr(b, "transaction", temporary)
     with b.transaction() as run:
-        for i, cid in enumerate(ROUNDS):
+        for i, cid in enumerate(pool_ids):
             run(
                 "insert into experiments values(?,?,?,?,?,?,?,?,?)",
                 cid,
@@ -478,7 +479,9 @@ def test_scene_pool_separation(study, monkeypatch):
     c = browser()
     data = passed(c, study)
     assert data["total"] == 2 and "scene" not in data
-    assert all("scene" not in name and "public" not in name for name in c.cookies.keys())
+    assert all(
+        "scene" not in name and "public" not in name for name in c.cookies.keys()
+    )
     for _ in range(2):
         assert c.get(data["audio"]).is_success
         study[0] += 3
@@ -498,13 +501,45 @@ def test_scene_pool_separation(study, monkeypatch):
     assert browser().get("/api/state").status_code == 403
 
 
-def test_review_to_release_to_findings(study, monkeypatch):
+def test_round_size_gates_and_legacy_cohorts(study, monkeypatch):
+    from app.preparation import Manifest
+    from pydantic import ValidationError
+
+    raw = json.loads(os.environ["TA_STUDY"])
+    legacy = b.Study.model_validate(raw)
+    assert legacy.size == 12
+    assert legacy.manifest_json() == legacy.model_dump_json(exclude={"per_listener"})
+    assert legacy.manifest_json() == b.Study(**raw, per_listener=12).manifest_json()
+    for size in (10, 13, 16, "15", True):
+        with pytest.raises(ValidationError):
+            Manifest(
+                language="ta",
+                ids=ROUNDS,
+                recording="",
+                choices=raw["choices"],
+                answer=1,
+                human_reviewed=True,
+                per_listener=size,
+            )
+    for size in (15, 13):
+        monkeypatch.setenv("TA_STUDY", json.dumps(dict(raw, per_listener=size)))
+        assert browser().get("/api/state").status_code == 403
+
+
+@pytest.mark.parametrize(
+    "study,per_listener",
+    [(ROUNDS, 12), ([f"{i:032x}" for i in range(18)], 15)],
+    indirect=["study"],
+)
+def test_review_to_release_to_findings(study, monkeypatch, request, per_listener):
     """Only temporary database rows and in-process audio fixtures."""
     import base64, hashlib, contextlib
     from app import store, lab, preparation, research
     from review.main import review, Action
     from fastapi import HTTPException
     from unittest.mock import Mock
+
+    pool_ids = request.node.callspec.params["study"]
 
     # Adapt the studio connection interface to the disposable voter store.
     @contextlib.contextmanager
@@ -526,7 +561,8 @@ def test_review_to_release_to_findings(study, monkeypatch):
         language="ml",
         choices=["a", "b", "c", "d"],
         answer=1,
-        ids=ROUNDS,
+        ids=pool_ids,
+        per_listener=per_listener,
         recording=base64.b64encode(lab.placeholder(1)).decode(),
         human_reviewed=True,
     )
@@ -534,26 +570,48 @@ def test_review_to_release_to_findings(study, monkeypatch):
         preparation.prepare(manifest)
     upload.assert_not_called()
     link = preparation.invite(
-        preparation.Invite(language="ml-IN", kind="clip", ids=ROUNDS)
+        preparation.Invite(language="ml-IN", kind="clip", ids=pool_ids)
     )["link"]
     digest = hashlib.sha256(link.split("#invite=")[1].encode()).hexdigest()
-    for cid in ROUNDS:
+    for cid in pool_ids:
         with b.transaction() as run:
             review(
                 run, digest, Action(operation="save", target=cid, decision="approved")
             )
-    assert preparation.prepare(manifest) == {"count": 12}
+    short = manifest.model_copy(update={"ids": pool_ids[: per_listener - 1]})
+    with pytest.raises(HTTPException) as error:
+        preparation.prepare(short)
+    assert error.value.status_code == 422
+    upload.assert_not_called()
+    assert preparation.prepare(manifest) == {"count": len(pool_ids)}
+    (saved,) = preparation.release_summaries()
+    assert saved["pool_size"] == len(pool_ids)
+    assert saved["round_size"] == saved["per_listener"] == per_listener
+    assert set(saved) == {
+        "language",
+        "updated_at",
+        "pool_size",
+        "round_size",
+        "per_listener",
+    }
     upload.assert_called_once()
     preparation.revoke(digest)
     with b.transaction() as run:
         with pytest.raises(HTTPException):
             review(run, digest, Action(operation="list"))
     c = browser()
-    assert c.get("/api/state?lang=ml").json()["stage"] == "join"
+    joined = c.get("/api/state?lang=ml").json()
+    assert joined["stage"] == "join" and joined["total"] == per_listener
     state = c.post(
         "/api/join?lang=ml", json=dict(PROFILE, first_language="മലയാളം")
     ).json()
-    for i in range(13):
+    for i in range(per_listener + 1):
+        assert state["total"] == per_listener
+        if i:
+            assert state["number"] == i
+        if i == 7:
+            resumed = c.get("/api/state?lang=ml").json()
+            assert resumed["step"] == state["step"] and resumed["total"] == per_listener
         assert c.get(state["audio"] + "?lang=ml").is_success
         study[0] += 3
         fields = (
@@ -565,5 +623,10 @@ def test_review_to_release_to_findings(study, monkeypatch):
         ).json()
     assert state == {"stage": "done"}
     result = research.report("ml", "native")
-    assert result["total"]["listeners"] == 1 and result["total"]["unsure"] == 12
+    assert result["total"]["listeners"] == 1
+    assert result["total"]["unsure"] == per_listener
+    with b.transaction() as run:
+        heard = [row["clip_id"] for row in run("select clip_id from votes").fetchall()]
+    assert len(heard) == len(set(heard)) == per_listener
+    assert set(heard).issubset(pool_ids)
     assert not research.report("ta")["total"]["votes"]

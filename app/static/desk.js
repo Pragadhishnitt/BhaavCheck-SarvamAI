@@ -138,10 +138,14 @@ $('#translate').onclick=async()=>{
   if(result.failed.length)message('Retry only these languages: '+result.failed.join(', '),true)
  }finally{await refreshDesk(id)}
 }
-function checklist(el,rows){
+function checklist(el,rows,onSelect){
  el.replaceChildren()
  const count=node('b')
- const update=()=>count.textContent=checked(el).length+' of '+rows.length+' selected'
+ const update=()=>{
+  const selected=checked(el).length
+  count.textContent=selected+' of '+rows.length+' selected'
+  if(onSelect)onSelect(selected)
+ }
  el.append(count,button('Select all',()=>{el.querySelectorAll('input').forEach(x=>x.checked=true);update()},'link'),button('Clear',()=>{el.querySelectorAll('input').forEach(x=>x.checked=false);update()},'link'))
  for(const c of rows){
   const row=choice(c.id,false)
@@ -165,13 +169,30 @@ function releasePool(){
  const lang=$('#releaseLang').value
  const scenes=new Set(clips.filter(x=>x.scene_id&&x.language===lang).map(x=>x.scene_id))
  $('#releasePool').replaceChildren(new Option('Study',''),...[...scenes].map(x=>new Option('Scene · '+x.slice(0,8),x)))
- $('#savedRelease').textContent='Last prepared · '+(desk.releases.find(x=>x.language===lang.slice(0,2))?.updated_at||'Never')
+ const saved=desk.releases.find(x=>x.language===lang.slice(0,2))
+ $('#roundSize').value=String(saved?.per_listener||12)
+ $('#savedRelease').textContent=!saved?'No round saved yet.':saved.invalid?'Previous selection needs review.':
+  'Last saved · '+saved.round_size+' per listener from '+saved.pool_size+' clips · '+new Date(saved.updated_at).toLocaleString()
  releaseItems()
 }
+function roundInfo(count){
+ const requested=Number($('#roundSize').value)
+ const size=$('#releasePool').value?Math.min(count,requested):requested
+ return {size,needed:Math.max(1,size)-count}
+}
+function describeRound(count){
+ const {size,needed}=roundInfo(count)
+ $('#roundSummary').textContent=needed>0
+  ?'Select '+quantity(needed,'more clip')+' to prepare this round.'
+  :'Each listener hears one language check, then '+quantity(size,'clip')+' from '+count+' selected.'
+ $('#release').disabled=needed>0||count>100
+ if(count>100)$('#roundSummary').textContent='Choose up to 100 recordings.'
+}
+$('#roundSize').onchange=()=>describeRound(checked($('#releaseItems')).length)
 function releaseItems(){
  const lang=$('#releaseLang').value
  checklist($('#releaseItems'),clips.filter(c=>c.language===lang&&c.active&&!local(c)&&c.status==='ready'&&c.duration<=30&&(c.scene_id||'')===$('#releasePool').value&&
- ((lang==='ta-IN'&&c.reviewed)||desk.items.find(x=>x.target===c.id&&x.decision)?.decision==='approved')))
+ ((lang==='ta-IN'&&c.reviewed)||desk.items.find(x=>x.target===c.id&&x.decision)?.decision==='approved')),describeRound)
 }
 $('#releaseLang').onchange=()=>{
  $('#human').value='';$('#humanOK').checked=false
@@ -184,10 +205,13 @@ for(let i=1;i<=4;i++){
 }
 $('#release').onclick=async()=>{
  const file=$('#human').files[0],ids=checked($('#releaseItems'))
- if(!file||file.size>4000000||!$('#humanOK').checked||ids.length<($('#releasePool').value?1:12))return message('Confirm the human check and select a WAV and enough clips for this round.')
+ const {size,needed}=roundInfo(ids.length)
+ if(needed>0||ids.length>100)return message('Check the number of selected recordings.')
+ if(!file||file.size>4000000||!$('#humanOK').checked)return message('Choose a PCM WAV up to 4 MB and confirm the human check.')
+ const per_listener=Number($('#roundSize').value)
  const language=$('#releaseLang').value.slice(0,2)
- if(!confirm('Upload the human check privately and replace the '+language+' selection with '+ids.length+' clips?'))return
+ if(!confirm('Upload the human check privately and replace the '+language+' selection? Each listener gets '+size+' of '+ids.length+' clips.'))return
  const recording=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file)})
- await api('release',{language,choices:[...$('#meanings input')].map(x=>x.value),answer:$('#answer').selectedIndex,ids,recording,human_reviewed:true,scene:$('#releasePool').value||null})
+ await api('release',{language,per_listener,choices:[...$('#meanings input')].map(x=>x.value),answer:$('#answer').selectedIndex,ids,recording,human_reviewed:true,scene:$('#releasePool').value||null})
  message('Saved private selection. Launch permissions are unchanged.');await refreshDesk()
 }

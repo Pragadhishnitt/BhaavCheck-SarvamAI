@@ -18,11 +18,11 @@ from itsdangerous import BadSignature, URLSafeTimedSerializer
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, StringConstraints
-from typing import Annotated
+from typing import Annotated, Literal
 
 # Vercel's development runner enables INFO logs including HTTP query strings.
 logging.getLogger("httpx").setLevel(logging.WARNING)
-SIZE = 12
+RoundSize = Literal[12, 15]
 LANGUAGES = {
     "ta": ("Tamil", "தமிழ்"),
     "hi": ("Hindi", "हिन्दी"),
@@ -49,10 +49,18 @@ class Study(BaseModel, extra="forbid"):
     human_reviewed: bool
     language: str = "ta"
     scene: Identifier | None = None
+    per_listener: RoundSize = 12
 
     @property
     def size(self):
-        return min(SIZE, len(self.clips)) if self.scene else SIZE
+        if self.scene:
+            return min(self.per_listener, len(self.clips))
+        return self.per_listener
+
+    def manifest_json(self):
+        # Keep existing 12-clip cohorts and their signed cookies stable.
+        exclude = {"per_listener"} if self.per_listener == 12 else None
+        return self.model_dump_json(exclude=exclude)
 
 
 def signing(purpose):
@@ -119,7 +127,7 @@ def configuration(lang="ta"):
         ):
             missing.append("distinct clips and reviewed human check")
     except ValueError:
-        missing.append("valid TA_STUDY")
+        missing.append(f"valid {prefix}_STUDY")
     release = os.getenv(f"{prefix}_RELEASE")
     if release == "pilot":
         if len(os.getenv(f"{prefix}_PILOT_KEY", "")) < 24:

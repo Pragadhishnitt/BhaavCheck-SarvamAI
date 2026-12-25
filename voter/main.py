@@ -108,7 +108,7 @@ def context(request: Request, lang: str = "ta"):
     cohort = (
         release
         + ("-scene-" if study.scene else "-study-")
-        + b.fingerprint(study.model_dump_json())
+        + b.fingerprint(study.manifest_json())
     )
     cookie = cookie_name(cohort)
     sid = b.unpack(request.cookies.get(cookie), cookie, 86400)

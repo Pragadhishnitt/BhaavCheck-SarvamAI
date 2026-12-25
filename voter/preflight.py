@@ -14,6 +14,7 @@ def main():
     try:
         with ballot.transaction() as run:
             clips = candidates(run, study, "", "")
+        print("Clips per listener:", study.size)
         print("Eligible hosted clips:", len(clips))
         print("Emotion conditions:", len({row["intended_emotion"] for row in clips}))
         if len(clips) != len(study.clips) or (
