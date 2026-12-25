@@ -1,0 +1,126 @@
+"""One data model for local SQLite and the project's private PostgreSQL database."""
+
+import os
+import sqlite3
+from contextlib import contextmanager
+from urllib.parse import urlparse
+from uuid import UUID
+
+import httpx
+import psycopg
+from psycopg.rows import dict_row
+
+from app import lab
+
+SCHEMA = (lab.ROOT / "migrations/001_studio.sql").read_text()
+HOME = lab.DATA / "studio"
+REMOTE = os.getenv("STUDIO_BACKEND", "local") == "supabase"
+BUCKET = "bhaavcheck-private"
+
+
+@contextmanager
+def connection():
+    if REMOTE:
+        db = psycopg.connect(
+            os.environ["DATABASE_URL"],
+            row_factory=dict_row,
+            sslmode="require",
+            connect_timeout=8,
+        )
+    else:
+        HOME.mkdir(exist_ok=True, parents=True)
+        db = sqlite3.connect(HOME / "studio.sqlite3", timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("pragma foreign_keys=on")
+        if not db.execute(
+            "select 1 from sqlite_master where name='experiments'"
+        ).fetchone():
+            db.executescript(SCHEMA.split("ALTER TABLE")[0] + "COMMIT;")
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+def execute(db, sql, *args):
+    return db.execute(sql.replace("?", "%s") if REMOTE else sql, args)
+
+
+def rows(sql, *args):
+    with connection() as db:
+        return [dict(row) for row in execute(db, sql, *args)]
+
+
+def write(sql, *args):
+    with connection() as db:
+        return execute(db, sql, *args).rowcount
+
+
+def storage(method, path, **kw):
+    url = urlparse(os.environ["SUPABASE_URL"])
+    if url.scheme != "https" or not url.hostname.endswith(".supabase.co"):
+        raise ValueError("Invalid Supabase URL")
+    key = os.environ["SUPABASE_SERVICE_KEY"]
+    headers = {"apikey": key}
+    if key.startswith("eyJ"):
+        headers["Authorization"] = "Bearer " + key
+    if "content" in kw:
+        headers.update({"Content-Type": "audio/wav", "x-upsert": "true"})
+    r = httpx.request(
+        method,
+        f"https://{url.hostname}/storage/v1/{path}",
+        headers=headers,
+        timeout=30,
+        **kw,
+    )
+    r.raise_for_status()
+    return r
+
+
+def ensure_private(create=False):
+    try:
+        info = storage("GET", "bucket/" + BUCKET).json()
+    except httpx.HTTPStatusError as e:
+        if not create or e.response.status_code not in (400, 404):
+            raise
+        storage("POST", "bucket", json={"id": BUCKET, "name": BUCKET, "public": False})
+        info = storage("GET", "bucket/" + BUCKET).json()
+    if info.get("public") is not False:
+        raise ValueError("Storage must be private")
+
+
+def put(clip_id, raw):
+    name = UUID(clip_id).hex + ".wav"
+    if REMOTE:
+        ensure_private()
+        storage("POST", f"object/{BUCKET}/{name}", content=raw)
+    else:
+        HOME.mkdir(exist_ok=True, parents=True)
+        (HOME / name).write_bytes(raw)
+    return name
+
+
+def get(clip_id):
+    name = UUID(clip_id).hex + ".wav"
+    if not REMOTE:
+        return (HOME / name).read_bytes()
+    signed = storage(
+        "POST", f"object/sign/{BUCKET}/{name}", json={"expiresIn": 60}
+    ).json()
+    path = signed["signedURL"]
+    if not path.startswith(f"/object/sign/{BUCKET}/{name}?"):
+        raise ValueError("Invalid signed path")
+    host = urlparse(os.environ["SUPABASE_URL"]).hostname
+    r = httpx.get(f"https://{host}/storage/v1{path}", timeout=30)
+    r.raise_for_status()
+    return r.content
+
+
+if __name__ == "__main__":
+    if not REMOTE:
+        raise SystemExit("Set STUDIO_BACKEND=supabase for remote setup.")
+    with connection() as db:
+        db.execute(SCHEMA)
+    ensure_private(create=True)
+    print("Database and private bucket ready.")

@@ -21,19 +21,23 @@ async function addPlayer(clip, index, total) {
   const bytes = await (await fetch(url)).arrayBuffer()
   const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(bytes)
   const samples = buffer.getChannelData(0)
+  let lastWidth, peaks, max
   function draw() {
     const w = canvas.clientWidth
     canvas.width = w * 2
     canvas.height = 104
     const ctx = canvas.getContext('2d')
     const bars = Math.max(1, Math.floor(w / 4))
-    const peaks = Array.from({length: bars}, (_, i) => {
+    if(lastWidth!==w){
+    lastWidth=w
+    peaks = Array.from({length: bars}, (_, i) => {
       let peak = 0
       for (let j = Math.floor(i * samples.length / bars); j < (i+1)*samples.length/bars; j++)
         peak = Math.max(peak, Math.abs(samples[j]))
       return peak
     })
-    const max = Math.max(.001,...peaks)
+    max = Math.max(.001,...peaks)
+    }
     peaks.forEach((v,i) => {
       const h = 5 + v/max * 88
       ctx.fillStyle = i/bars < audio.currentTime/clip.duration ? '#ed5524' : '#737796'

@@ -20,8 +20,12 @@ from sarvamai import SarvamAI
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 DATA = ROOT / "experiments"
-LANGUAGES = {"ta-IN": {"voice": os.getenv("TAMIL_VOICE", "gokul_ta_narration"),
-                       "range": ("\u0b80", "\u0bff")}}
+LANGUAGES = {
+    "ta-IN": {
+        "voice": os.getenv("TAMIL_VOICE", "gokul_ta_narration"),
+        "range": ("\u0b80", "\u0bff"),
+    }
+}
 EMOTIONS = ("happy", "sad", "angry", "fear", "neutral")
 MODEL = os.getenv("TTS_MODEL", "")
 PUBLIC_MODEL = "Sarvam's latest TTS model"
@@ -56,8 +60,10 @@ def placeholder(number):
 def inspect_audio(raw):
     with wave.open(io.BytesIO(raw), "rb") as wav:
         n = wav.getnframes()
-        if not n or not wav.getframerate() or len(wav.readframes(n)) != (
-            n * wav.getnchannels() * wav.getsampwidth()
+        if (
+            not n
+            or not wav.getframerate()
+            or len(wav.readframes(n)) != (n * wav.getnchannels() * wav.getsampwidth())
         ):
             raise ValueError("Incomplete WAV")
         return round(n / wav.getframerate(), 3)
@@ -73,7 +79,7 @@ def retry_delay(headers, attempt):
                 return max(0, parsedate_to_datetime(value).timestamp() - time.time())
             except (ValueError, TypeError, OverflowError):
                 pass
-    return 2 ** attempt
+    return 2**attempt
 
 
 def convert(client, params, row, first):
@@ -81,9 +87,14 @@ def convert(client, params, row, first):
     for attempt in range(limit):
         row["attempts"] += 1
         try:
-            return client.text_to_speech.convert(**params, request_options={"max_retries": 0})
+            return client.text_to_speech.convert(
+                **params, request_options={"max_retries": 0}
+            )
         except Exception as exc:
-            if getattr(exc, "status_code", None) not in (429, 503, 504) or attempt + 1 == limit:
+            if (
+                getattr(exc, "status_code", None) not in (429, 503, 504)
+                or attempt + 1 == limit
+            ):
                 raise
             time.sleep(retry_delay(getattr(exc, "headers", None) or {}, attempt))
 
@@ -101,10 +112,17 @@ def generate(mock, resume=False, emotion="happy"):
     if not mock and not MODEL:
         raise ValueError("Set TTS_MODEL privately.")
     language = "ta-IN"
-    sentence = "இது ஒரு சோதனை." if mock else (ROOT / "sentence.txt").read_text(encoding="utf8")
+    sentence = (
+        "இது ஒரு சோதனை." if mock else (ROOT / "sentence.txt").read_text(encoding="utf8")
+    )
     text, tagged = prompt(sentence, emotion, language)
-    settings = dict(text=tagged, language_code=language, model="mock" if mock else MODEL,
-                    speaker=LANGUAGES[language]["voice"], output_audio_codec="wav")
+    settings = dict(
+        text=tagged,
+        language_code=language,
+        model="mock" if mock else MODEL,
+        speaker=LANGUAGES[language]["voice"],
+        output_audio_codec="wav",
+    )
     if not settings["speaker"].strip():
         raise ValueError("Set TAMIL_VOICE.")
     group = DATA / ("mock" if mock else "live")
@@ -119,21 +137,46 @@ def generate(mock, resume=False, emotion="happy"):
     else:
         folder = group / uuid4().hex
         folder.mkdir(parents=True)
-        batch = dict(is_mock=mock, settings=settings, text=text, intended_emotion=emotion,
-                     char_count=len(tagged), sdk_version=version("sarvamai"), takes=[])
+        batch = dict(
+            is_mock=mock,
+            settings=settings,
+            text=text,
+            intended_emotion=emotion,
+            char_count=len(tagged),
+            sdk_version=version("sarvamai"),
+            takes=[],
+        )
     rows = batch["takes"]
     completed = [r for r in rows if not r["error"]]
     count = (3 if mock or resume else 1) - len(completed)
     if resume and not completed:
         raise ValueError("No successful first take. Run --first-only again.")
-    print(f"{count} planned generations. " + ("Offline." if mock else
-          ("Up to 3 requests per take with retries." if resume else "One request, no retries.")), flush=True)
+    print(
+        f"{count} planned generations. "
+        + (
+            "Offline."
+            if mock
+            else (
+                "Up to 3 requests per take with retries."
+                if resume
+                else "One request, no retries."
+            )
+        ),
+        flush=True,
+    )
     if not count:
         return
     client = None if mock else SarvamAI(api_subscription_key=key, timeout=90)
     for index in range(len(completed) + 1, len(completed) + count + 1):
-        row = dict(id=uuid4().hex, take_no=index, attempts=0, error=None,
-                   request_id=None, warnings=[], created_at=datetime.now(timezone.utc).isoformat())
+        row = dict(
+            id=uuid4().hex,
+            take_no=index,
+            attempts=0,
+            error=None,
+            request_id=None,
+            warnings=[],
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
         start = time.monotonic()
         try:
             if mock:
@@ -141,19 +184,28 @@ def generate(mock, resume=False, emotion="happy"):
                 row["transcript"] = text
             else:
                 response = convert(client, settings, row, first=not resume)
-                row.update(request_id=response.request_id, warnings=response.warnings or [])
+                row.update(
+                    request_id=response.request_id, warnings=response.warnings or []
+                )
                 if len(response.audios) != 1:
                     raise ValueError("Expected one audio response.")
                 raw = base64.b64decode(response.audios[0], validate=True)
             row["duration"] = inspect_audio(raw)
             digest = sha256(raw).hexdigest()
-            row.update(sha256=digest, duplicate=any(r.get("sha256") == digest for r in completed))
+            row.update(
+                sha256=digest,
+                duplicate=any(r.get("sha256") == digest for r in completed),
+            )
             (folder / (row["id"] + ".wav")).write_bytes(raw)
             completed.append(row)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
-            hint = {401: "Check key.", 402: "Check credits.", 403: "Check access.",
-                    422: "Check access, speaker and input."}.get(status, "")
+            hint = {
+                401: "Check key.",
+                402: "Check credits.",
+                403: "Check access.",
+                422: "Check access, speaker and input.",
+            }.get(status, "")
             detail = "Generation failed. Check input and provider access."
             if key:
                 detail = detail.replace(key, "[redacted]")
@@ -165,6 +217,9 @@ def generate(mock, resume=False, emotion="happy"):
         save(DATA / "current.json", [group.name, folder.name])
         if row["error"]:
             raise ValueError(row["error"])
-        print(f"Take {index} saved in {folder}", "Identical audio detected." if row["duplicate"] else "")
+        print(
+            f"Take {index} saved in {folder}",
+            "Identical audio detected." if row["duplicate"] else "",
+        )
     if not mock and not resume:
         print("Pause here. Check your credits before --resume.")

@@ -132,3 +132,12 @@ If behind, drop 105B suggestions first, then fading. Never drop voting, results 
 - Use a warm ivory background, indigo controls, orange accents, Tamil text support, keyboard controls and a mobile-first layout. Clearly distinguish placeholder tones from AI speech.
 - Verify offline playback, metadata isolation, live checkpoint and recovery tests before the owner reviews three real takes. Do not publish beta audio.
 - For later findings, include reproducible examples with request IDs, warnings and vote distributions where listeners disagree.
+
+## 14. Experiment Studio and confidentiality
+
+- Milestone 1 owner listening review is complete. The existing three WAVs stay local. Do not infer take numbers from shuffled A/B/C labels.
+- Refer to the speech generator only as **Sarvam's latest TTS model**. Supply its identifier via private server configuration (`TTS_MODEL`). Exclude private guide URLs and identifiers from tracked code, documentation, browser output, exports and logs.
+- Milestone 2 uses a session-protected local owner studio at /admin. One neutral sentence and one voice per experiment, one or more emotions, three takes per emotion by default. Confirm visible maximum synthesis and transcription call counts before a live batch. A failed studio synthesis requires deliberate retry. No automatic paid batches.
+- Keep a separate experiment record for shared settings. Join it to clips and owner reviews. Use opaque WAV filenames and private storage. Local SQLite and files are the default. Hosted PostgreSQL and private object storage require explicit configuration.
+- Simulated transcription can demonstrate missing and additional words. Live transcription uses verbatim mode. Discrepancies are prompts for human review. Owner flags and notes, including unexpected sounds, never enter listener statistics.
+- Live STT, live TTS, local import and remote storage are separate choices. Keep owner review endpoints private and remove them from any future public voting deployment. No external submission or sharing in Milestone 2.

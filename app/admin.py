@@ -1,0 +1,146 @@
+import os
+import secrets
+import time
+from collections import defaultdict, deque
+from threading import Lock
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+
+from app import lab, store, studio
+
+router = APIRouter(prefix="/api/admin")
+attempts = defaultdict(deque)
+lock = Lock()
+
+
+def csrf(request: Request):
+    token = request.session.get("csrf")
+    if not token or not secrets.compare_digest(
+        token.encode(), request.headers.get("x-csrf-token", "").encode()
+    ):
+        raise HTTPException(403, "Reload to refresh your session.")
+
+
+def authenticated(request: Request):
+    if not request.session.get("owner"):
+        raise HTTPException(401, "Sign in again.")
+    if request.method != "GET":
+        csrf(request)
+
+
+class Password(BaseModel):
+    password: str = Field(max_length=1024)
+
+
+@router.get("/session")
+def session(request: Request):
+    return {
+        "csrf": request.session.setdefault("csrf", secrets.token_urlsafe()),
+        "owner": bool(request.session.get("owner")),
+    }
+
+
+@router.post("/login", dependencies=[Depends(csrf)])
+def login(request: Request, data: Password):
+    key = request.client.host
+    current = time.monotonic()
+    with lock:
+        queue = attempts[key]
+        while queue and queue[0] < current - 60:
+            queue.popleft()
+        if len(queue) >= 5:
+            raise HTTPException(429, "Too many attempts. Wait one minute.")
+        password = os.getenv("ADMIN_PASSWORD")
+        if not password or not os.getenv("SESSION_SECRET"):
+            raise HTTPException(503, "Set ADMIN_PASSWORD and SESSION_SECRET.")
+        if not secrets.compare_digest(password.encode(), data.password.encode()):
+            queue.append(current)
+            raise HTTPException(401, "Incorrect password.")
+        queue.clear()
+    request.session.clear()
+    request.session["owner"] = True
+    return session(request)
+
+
+private = APIRouter(dependencies=[Depends(authenticated)])
+
+
+@private.post("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return {}
+
+
+@private.get("/library")
+def library():
+    return {
+        "clips": studio.library(),
+        "voices": studio.voices("ta-IN"),
+        "flags": studio.FLAGS,
+        "tts": studio.enabled("TTS"),
+        "stt": studio.enabled("STT"),
+        "remote": store.REMOTE,
+        "importable": not store.REMOTE and (lab.DATA / "live/latest.json").exists(),
+    }
+
+
+@private.post("/experiments")
+def create(data: studio.Experiment):
+    return {"id": studio.create(data)}
+
+
+@private.post("/import")
+def local_import():
+    return {"id": studio.import_local()}
+
+
+@private.post("/clips/{cid}/generate")
+def generate(cid: str, paid: bool = False):
+    return studio.generate(cid, paid)
+
+
+@private.post("/clips/{cid}/transcribe")
+def transcribe(cid: str, paid: bool = False):
+    return studio.transcribe(cid, paid)
+
+
+@private.get("/clips/{cid}/audio")
+def audio(cid: str):
+    if studio.one(cid)["status"] != "ready":
+        raise HTTPException(404)
+    return Response(store.get(cid), media_type="audio/wav")
+
+
+class Review(BaseModel):
+    flags: list[str] = Field(max_length=7)
+    notes: str = Field(max_length=2000)
+    reviewed: bool
+
+
+@private.put("/clips/{cid}/review")
+def review(cid: str, data: Review):
+    studio.one(cid)
+    if not set(data.flags).issubset(studio.FLAGS):
+        raise HTTPException(422, "Unknown review category.")
+    store.write(
+        """insert into clip_reviews values(?,?,?,?,?) on conflict(clip_id)
+        do update set flags=excluded.flags, notes=excluded.notes, reviewed=excluded.reviewed,
+        updated_at=excluded.updated_at""",
+        cid,
+        studio.json.dumps(data.flags),
+        data.notes,
+        data.reviewed,
+        studio.now(),
+    )
+    return {}
+
+
+@private.put("/clips/{cid}/active")
+def active(cid: str, active: bool):
+    studio.one(cid)
+    store.write("update clips set active=? where id=?", active, cid)
+    return {}
+
+
+router.include_router(private)

@@ -27,8 +27,11 @@ def isolated(monkeypatch, tmp_path):
 
 
 def response():
-    return SimpleNamespace(audios=[base64.b64encode(lab.placeholder(1))],
-                           request_id="abc", warnings=["notice"])
+    return SimpleNamespace(
+        audios=[base64.b64encode(lab.placeholder(1))],
+        request_id="abc",
+        warnings=["notice"],
+    )
 
 
 def test_limits():
@@ -105,8 +108,13 @@ def test_retry_and_recover(monkeypatch, isolated):
     good = response()
     bad = response()
     bad.audios = ["AAAA"]
-    call.side_effect = [good, ApiError(status_code=429, headers={"retry-after": "4"}),
-                        good, bad, good]
+    call.side_effect = [
+        good,
+        ApiError(status_code=429, headers={"retry-after": "4"}),
+        good,
+        bad,
+        good,
+    ]
     lab.generate(False)
     with pytest.raises(ValueError):
         lab.generate(False, True)
