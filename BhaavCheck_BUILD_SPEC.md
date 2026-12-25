@@ -7,7 +7,7 @@ Solo entry for the Sarvam Year-End Hackathon, Beta Testers track. Submission clo
 
 BhaavCheck answers: **do native listeners hear the emotion that Sarvam's latest TTS model was told to perform?** It collects blind votes, reports findings, and stitches the best-voted takes into one audio scene.
 
-Start with Tamil (`ta-IN`). Plan for Telugu (`te-IN`), Hindi (`hi-IN`), Malayalam (`ml-IN`) and Kannada (`kn-IN`) using language configuration and reviewed content. Verify voice compatibility per language before collecting votes.
+Start with Tamil. Target ten Indian languages in Milestone 3B (§17). Open each independently after verifying the voice, translations, reviewed takes and human comprehension recording. A language listed in configuration is not yet a live study.
 
 ## 2. Two modes
 - **study**: neutral sentences whose words do not reveal the emotion. Feeds the findings.
@@ -28,7 +28,7 @@ Start with Tamil (`ta-IN`). Plan for Telugu (`te-IN`), Hindi (`hi-IN`), Malayala
 | Speech to text | `saaras:v4` | Transcribe takes to flag possible missing words |
 | Chat | `sarvam-105b` | Split a scene by speaker and suggest tags |
 | Sarvam Prism | Decisions API, choice | Screen untagged sentences for emotional cues (planned) |
-| Mayura | `mayura:v1` | Prepare editable study text from English or Tamil for five languages (planned) |
+| Mayura | `mayura:v1` | Prepare editable study text from English or Tamil for ten Indian languages (planned) |
 
 Install `sarvamai==0.1.54a1` (exact version). Check method signatures and model names for speech to text and chat against https://docs.sarvam.ai and the installed SDK. Do not guess them.
 
@@ -57,7 +57,7 @@ With `MOCK_SARVAM=true`, return placeholder WAV files and fake transcripts so ev
 
 ## 6. Data model
 - **clips**: id (random UUID), mode, scene_id, line_order, pair_group, speaker_label, language, text, tagged_text, intended_emotion, voice, take_no, sentence_count, char_count, model, sdk_version, settings (JSON), request_id, warnings (JSON), error, latency_ms, transcript, missing_words_flag, audio_path, active, is_mock, created_at
-- **listeners**: id, nickname, first_language, device (headphones or speaker), passed_check, created_at
+- **listeners**: id, nickname, first_language, study_language, voice_professional (self-reported), device (headphones or speaker), passed_check, quality_status, created_at
 - **votes**: id, listener_id, clip_id, heard_emotion, flag_robotic, flag_wrong_word, created_at. Unique on (listener_id, clip_id).
 
 Save failed generations too, with the error.
@@ -71,18 +71,19 @@ Save failed generations too, with the error.
 
 ### `/vote?lang=ta`
 
-Share a form link per language (`ta`, `te`, `hi`, `ml`, `kn`). Serve only reviewed, active, non-mock clips in the selected language. Enable each language once its content and check are ready.
+Use a dedicated Join link for each language in §17. Serve only reviewed, active, non-mock clips in the selected language. Enable each language once its content and check are ready.
 
 1. Consent line: AI-generated voices; we store a nickname and your answers.
-2. Nickname, first language, device.
+2. Nickname, first language, device and whether the listener works professionally with voices. Someone may be both a native speaker and a professional.
 3. Language check: play a human-recorded sentence in the selected language (file supplied by the owner) and ask its meaning, four choices. Keep listeners who fail out of the results.
-4. 12 clips, fewest votes first, shuffled. One at a time, replay allowed.
+4. Target 12 short clips, fewest eligible votes first, shuffled. One at a time, replay allowed.
 5. Options: Happy, Sad, Angry, Fear, Neutral or can't tell. Optional flags: robotic, wrong word.
 6. For long clips ask: "What emotion do you hear at the END?"
 
 **Blind rule:** the page and its API responses must never expose intended emotion, tags, text, take number or mode. Use opaque file names and signed URLs.
 
 ### `/results`
+- Apply the eligibility and quality rules in §17 before calculating any figures. Report native listeners separately from other fluent participants. Professional status is an overlapping attribute, so never add these counts together.
 - Listener count and vote count beside every figure.
 - Recognition rate = votes matching the intended emotion / all votes on those clips.
 - Confusion table: intended against heard.
@@ -117,18 +118,19 @@ Ask `sarvam-105b` for JSON only: `[{"speaker": "", "text": "", "emotion": "happy
 |---|---|---|
 | 25 Dec | Scaffold, config, mock mode, one script generating 3 real Tamil takes | Owner has listened to them |
 | 26 Dec | Database, storage, admin, study generation, transcript check | Clips saved with metadata |
-| 27 Dec | Voting page and deploy | A phone vote is recorded |
-| 28 Dec | Results, fading, scene mode with 105B, scene voting, Prism and Mayura study pilot (§15) | Findings render and paired drafts can be reviewed |
+| 27 Dec | 3A · Protected Tamil voting pilot and deployment | Verified, blind phone session completes and abuse checks pass (§17) |
+| 27–28 Dec | 3B · Ten-language rollout and recruitment (§17), with Mayura drafts (§15) | Each open language passes its own launch checks. Track outstanding languages separately. |
+| 28 Dec | 4 · Results, fading, scene mode with 105B, scene voting and Prism (§15) | Findings render for eligible votes by language |
 | 29 Dec | Stitching, export, README, polish | Full demo runs on the live URL |
 
-If behind, drop 105B suggestions first, then fading. Never drop voting, results or the blind rule.
+If behind, drop 105B suggestions first, then fading. Never drop voting, results or the blind rule. Begin collecting language-check recordings during 3A. Do not delay results for late languages or bypass a missing check to meet a posting date.
 
 ## 12. Owner tasks (ask, don't invent)
 - Confirm access and check credit use after the first calls.
 - Arrange native review of each language and supply its language-check recording and answers.
 - Create Supabase and Render accounts and set secrets.
 - Check the hackathon's beta rules before sharing generated clips publicly.
-- Commit daily, post twice, send the product feedback form, submit.
+- Commit daily, follow the staged posting plan (§17), send the product feedback form, submit.
 
 ## 13. Milestone 1 owner listening lab
 
@@ -150,16 +152,16 @@ If behind, drop 105B suggestions first, then fading. Never drop voting, results 
 - Live STT, live TTS, local import and remote storage are separate choices. Keep owner review endpoints private and remove them from any future public voting deployment. No external submission or sharing in Milestone 2.
 
 
-## 15. Milestone 4 study pilot — Prism and Mayura
+## 15. Study preparation — Mayura (3B) and Prism (4)
 
 These are planned integrations. Milestone 2 completion remains independent of both. Preserve the existing Tamil-only flow.
 
-- **Mayura** — Admin translation drafts only. Support English or Tamil input and any subset of the five study languages. Translate untagged English directly into each selected language. Preserve Tamil input verbatim. If other languages are selected, translate Tamil to English once, review the reference, then translate it into each selected non-Tamil language. Both full workflows require five translation calls per sentence before retries. Native text entry bypasses translation. Cache approved drafts across emotions and takes.
+- **Mayura** — Admin translation drafts only. Support English or Tamil input and any subset of the ten study languages. Translate untagged English directly into each selected language. Preserve Tamil input verbatim. If other languages are selected, translate Tamil to English once, review the reference, then translate it into each selected non-Tamil language. Both full workflows require ten translation calls per sentence before retries (English to ten targets, or Tamil to English and then nine other targets). Native text entry bypasses translation. Cache approved drafts across emotions and takes.
 - **Review and generation** — Let a native speaker edit and approve each draft for meaning, naturalness and emotional neutrality. Keep the source, reference, language, approved text and shared group ID. Apply emotion tags only during synthesis. Allow different sentences and emotions per language. Compare languages on matched content only. No translation calls during voting.
 - **Prism** — Check each distinct language and final sentence once before synthesis. Send only the untagged text and language, without audio, intended emotion or listener answers. Ask which cue the words alone suggest using happy, sad, angry, fear or no clear cue. Save the choice and option probabilities. Surface emotional cues for human review. Editing a sentence invalidates its check and approval.
 - **Admin and privacy** — Show separate per-product call counts and require explicit confirmation before external requests. Use offline fixtures in mock mode. Verify current API contracts before implementation. Keep these outputs out of voting payloads. Failed checks remain visibly unchecked and can be retried independently.
 - **Results** — Show the text cue beside the requested performance and listener distribution for approved pairs, split by language and voice. Keep model predictions out of vote counts and recognition rates. Report small samples and possible translation or voice effects.
-- **Acceptance** — Test both input paths across all five languages, Tamil-only bypass, language-specific voting links, a flagged draft, an edited translation, unavailable services and an unchanged sentence reused across takes. Verify no duplicate screening, no unapproved translations entering study generation and no leaks to blind listeners.
+- **Acceptance** — Test both input paths across all ten languages, Tamil-only bypass, language-specific voting links, a flagged draft, an edited translation, unavailable services and an unchanged sentence reused across takes. Verify no duplicate screening, no unapproved translations entering study generation and no leaks to blind listeners.
 
 Public references: [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism) and [Mayura](https://docs.sarvam.ai/api/api-guides-tutorials/models/mayura).
 
@@ -169,3 +171,33 @@ Public references: [Prism](https://docs.sarvam.ai/api/token-factory/models/sarva
 The owner studio opens at / and /admin. Show only real speech. Keep test fixtures isolated from the working library and review queue. The original blind player remains at /lab. Display the latest real CLI batch alongside hosted experiments, with local-only playback and review files. Never upload local recordings automatically.
 
 After explicit credit confirmation, open the new experiment and show each take as it becomes available. Compare one emotion at a time and reuse settings for additional batches. Review one active, unreviewed take at a time. Saving a review advances to the next take. No owner action counts as a listener vote.
+
+
+## 17. Protected voting and ten-language recruitment (planned)
+
+### 3A · Protect the first ballot before recruiting
+
+- Build a mobile-first Join page. Show the language, estimated time, AI disclosure and what is stored. No account or microphone required. Keep owner, local recording and reveal routes off the public service.
+- Validate a managed bot challenge server-side at join (for example Cloudflare Turnstile). Check hostname, action and single-use token. Reject expired or replayed tokens. Offer retry on verification outages. Rate-limit joins, failed checks and votes per session and network. Never disqualify a shared network solely by IP.
+- Require a human-recorded comprehension clip in the selected language, separate from the study. Shuffle four meaning choices and check the answer server-side. Never use synthetic speech as a fallback. Failed checks cannot reach scored clips. Limit repeated attempts.
+- Use a signed, secure, HTTP-only session cookie and server-side language-bound assignments. Resume an existing session after refresh. Offer only its current clip, through short-lived opaque audio access. Accept one answer per issued step and enforce listener/clip uniqueness atomically. Reject guesses for unassigned clips, cross-language submissions and repeated requests.
+- Enable answers after playback ends. Check elapsed time on the server from audio delivery, allow replays and accommodate slow connections. This is a deterrent, not proof of attention. Hold repeated suspicious patterns for review. A single repeated label, a replay, “can't tell” or a mismatch with the intended emotion is never by itself a reason for exclusion.
+- Count only completed, comprehension-passed sessions cleared for analysis. Record exclusions and reasons separately. Avoid persistent device fingerprinting. Report that identity and attentiveness cannot be guaranteed.
+- Test a genuine session, failed comprehension, challenge replay, duplicate submissions, concurrent tabs, impossible timing, switching languages, shared networks and dropped connections. Verify the blind rule in every browser response. Use isolated fixtures only.
+
+### 3B · Open each language independently
+
+| Target window (IST) | Languages and Join query codes |
+|---|---|
+| Day 3 · 27 Dec | Tamil (ta), Telugu (te), Hindi (hi), Malayalam (ml), Kannada (kn) |
+| Day 4 · 28 Dec | Bengali (bn), Marathi (mr), Gujarati (gu), Punjabi (pa), Odia (od) |
+
+- Use `/vote?lang=<code>` and the corresponding `<code>-IN` API locale. Validate language-specific script, voice support and natural pronunciation before batch generation. Review localized instructions, answer labels and translated study lines with fluent speakers. Keep native-written content available alongside Mayura drafts.
+- Keep every language closed by default. Require owner confirmation of public sharing permission, a human recording with four reviewed answers and the server-side key, sufficient active reviewed real clips, and a successful end-to-end phone pilot. Never substitute another language or expose unfinished ballots. Show missing prerequisites privately to the owner.
+- Time the full flow including join and comprehension. Advertise “about two minutes” only if supported by phone trials. Otherwise shorten the round consistently or adjust the invitation. Test the actual public link before posting. Report only languages that work end to end.
+
+### Recruitment and posting
+
+- Keep the five Day 1 build updates unchanged. Reserve one later X post per ready language, up to five per day. The windows above are targets, not an automatic schedule. Swap in a ready language or postpone if a recording or pilot is missing.
+- Give each post its own hook and a native-script graphic. Invite native speakers and voice professionals to give about two minutes. Use a direct language-specific Join link in the first reply. Avoid disclosing study sentences, target emotions, private names, guide links or beta recordings.
+- Put @SarvamAI, @SarvamForDevs and #SarvamYearEndHackathon at the end. Manually submit each published post for review. No automatic posting. Track language readiness, link testing, publication and approval separately.
