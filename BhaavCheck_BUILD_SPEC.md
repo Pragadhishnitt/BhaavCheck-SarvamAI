@@ -28,7 +28,7 @@ Start with Tamil. Target ten Indian languages in Milestone 3B (§17). Open each 
 | Speech to text | `saaras:v4` | Transcribe takes to flag possible missing words |
 | Chat | `sarvam-105b` | Split a scene by speaker and suggest tags |
 | Sarvam Prism | Decisions API, choice | Screen untagged sentences for emotional cues (planned) |
-| Mayura | `mayura:v1` | Prepare editable study text from English or Tamil for ten Indian languages (planned) |
+| Mayura | `mayura:v1` | Draft study text for ten Indian languages and back-translate each draft into English for review (planned) |
 
 Install `sarvamai==0.1.54a1` (exact version). Check method signatures and model names for speech to text and chat against https://docs.sarvam.ai and the installed SDK. Do not guess them.
 
@@ -119,7 +119,7 @@ Ask `sarvam-105b` for JSON only: `[{"speaker": "", "text": "", "emotion": "happy
 | 25 Dec | Scaffold, config, mock mode, one script generating 3 real Tamil takes | Owner has listened to them |
 | 26 Dec | Database, storage, admin, study generation, transcript check | Clips saved with metadata |
 | 27 Dec | 3A · Protected Tamil voting pilot and deployment | Verified, blind phone session completes and abuse checks pass (§17) |
-| 27–28 Dec | 3B · Ten-language rollout and recruitment (§17), with Mayura drafts (§15) | Each open language passes its own launch checks. Track outstanding languages separately. |
+| 27–28 Dec | 3B · Ten-language rollout and recruitment (§17), with Mayura drafts and English back-translation (§15) | Each open language passes its own launch checks. Track outstanding languages separately. |
 | 28 Dec | 4 · Results, fading, scene mode with 105B, scene voting and Prism (§15) | Findings render for eligible votes by language |
 | 29 Dec | Stitching, export, README, polish | Full demo runs on the live URL |
 
@@ -156,12 +156,15 @@ If behind, drop 105B suggestions first, then fading. Never drop voting, results 
 
 These are planned integrations. Milestone 2 completion remains independent of both. Preserve the existing Tamil-only flow.
 
-- **Mayura** — Admin translation drafts only. Support English or Tamil input and any subset of the ten study languages. Translate untagged English directly into each selected language. Preserve Tamil input verbatim. If other languages are selected, translate Tamil to English once, review the reference, then translate it into each selected non-Tamil language. Both full workflows require ten translation calls per sentence before retries (English to ten targets, or Tamil to English and then nine other targets). Native text entry bypasses translation. Cache approved drafts across emotions and takes.
-- **Review and generation** — Let a native speaker edit and approve each draft for meaning, naturalness and emotional neutrality. Keep the source, reference, language, approved text and shared group ID. Apply emotion tags only during synthesis. Allow different sentences and emotions per language. Compare languages on matched content only. No translation calls during voting.
+- **Mayura drafts** — In the owner studio, accept English or Tamil input and any subset of the ten study languages. Use English input as the reference. Preserve Tamil input verbatim. For other targets, translate Tamil to English once and have the owner review that reference before generating drafts. Direct native entry, including Tamil-only input, still bypasses translation.
+- **English back-translation** — Translate each generated draft back into English using only its current untagged wording and language. Show the original source, English reference, editable target draft and English back-translation together. Let the owner compare meaning, names, numbers, negation and emotional cues before spending synthesis credits. An English match alone cannot establish accuracy or naturalness.
+- **Edits and approval** — When a draft changes, mark its back-translation stale and clear its approval. If the reference changes, reopen review for all dependent drafts. Retry failed or stale translations individually after confirmation. Require current English review and native-speaker approval of meaning, naturalness and emotional neutrality before synthesizing a translated draft. Keep other approved languages usable.
+- **Call estimates** — Show reference, forward and back-translation calls separately before confirmation. For all ten languages from scratch, English input needs 20 Mayura calls (10 forward + 10 back). Tamil input needs 19 (1 English reference + 9 forward + 9 back). The original Tamil needs no round trip. Reuse unchanged translations across emotions and takes. Rechecking just one edited target costs one back-translation call.
+- **Study records** — Keep the source, English reference, target language, exact draft version, English back-translation, review status and shared group ID. Apply emotion tags only during synthesis. Allow different sentences and emotions per language. Compare languages on matched content only. No translation calls during voting.
 - **Prism** — Check each distinct language and final sentence once before synthesis. Send only the untagged text and language, without audio, intended emotion or listener answers. Ask which cue the words alone suggest using happy, sad, angry, fear or no clear cue. Save the choice and option probabilities. Surface emotional cues for human review. Editing a sentence invalidates its check and approval.
 - **Admin and privacy** — Show separate per-product call counts and require explicit confirmation before external requests. Use offline fixtures in mock mode. Verify current API contracts before implementation. Keep these outputs out of voting payloads. Failed checks remain visibly unchecked and can be retried independently.
 - **Results** — Show the text cue beside the requested performance and listener distribution for approved pairs, split by language and voice. Keep model predictions out of vote counts and recognition rates. Report small samples and possible translation or voice effects.
-- **Acceptance** — Test both input paths across all ten languages, Tamil-only bypass, language-specific voting links, a flagged draft, an edited translation, unavailable services and an unchanged sentence reused across takes. Verify no duplicate screening, no unapproved translations entering study generation and no leaks to blind listeners.
+- **Acceptance** — Test both input paths across all ten languages, Tamil-only bypass, language-specific voting links, a flagged draft, an edited translation, unavailable services and an unchanged sentence reused across takes. Verify the 20/19 call estimates, stale and failed back-translation handling, single-language retries and reuse across takes. Ensure unapproved drafts cannot enter generation and no review text reaches blind listeners.
 
 Public references: [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism) and [Mayura](https://docs.sarvam.ai/api/api-guides-tutorials/models/mayura).
 
