@@ -7,7 +7,7 @@ from threading import Lock
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from app import lab, local_takes, store, studio
+from app import lab, local_takes, store, studio, research, preparation, scenes
 
 router = APIRouter(prefix="/api/admin")
 attempts = defaultdict(deque)
@@ -84,6 +84,14 @@ def library():
     return {
         "clips": studio.library(),
         "voices": studio.voices("ta-IN"),
+        "languages": {
+            key: {
+                "name": preparation.LANGUAGES[key[:2]][0],
+                "native": preparation.LANGUAGES[key[:2]][1],
+                "voices": studio.voices(key),
+            }
+            for key in lab.LANGUAGES
+        },
         "flags": studio.FLAGS,
         "tts": studio.enabled("TTS") and bool(lab.MODEL),
         "stt": studio.enabled("STT"),
@@ -163,4 +171,7 @@ def active(cid: str, active: bool):
     return {}
 
 
+private.include_router(scenes.router)
+private.include_router(preparation.router)
+private.include_router(research.router)
 router.include_router(private)

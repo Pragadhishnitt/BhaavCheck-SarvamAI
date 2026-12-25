@@ -268,3 +268,244 @@ def test_stitched_storage(monkeypatch):
     identifier = store.save_stitched(raw)
     upload.assert_called_once_with(identifier, raw)
     assert len(identifier) == 32
+
+
+def test_private_report_and_quality(owner, batch):
+    from app import research
+
+    cid = studio.library()[0]["id"]
+    studio.generate(cid, True)
+    label = studio.one(cid)["intended_emotion"]
+    for idx, (status, cohort, heard) in enumerate(
+        [
+            ("cleared", "public-study-x", label),
+            ("cleared", "public-study-x", "unsure"),
+            ("review", "public-study-x", label),
+            ("cleared", "pilot-study-x", label),
+            ("cleared", "public-scene-x", label),
+        ]
+    ):
+        sid = str(idx)
+        store.write(
+            """insert into listeners(id,study_language,cohort,nickname,first_language,device,
+         voice_professional,created_at,challenge_hash,passed_check,quality_status,step,choices,completed_at)
+         values(?,'ta',?,'Never Export','தமிழ்','speaker',true,1,?,true,?,?,'[]',4)""",
+            sid,
+            cohort,
+            sid,
+            status,
+            sid,
+        )
+        store.write("insert into votes values(?,?,?,false,true,3)", sid, cid, heard)
+    result = owner.get(API + "results?audience=native").json()
+    assert result["total"]["recognition"] == 50 and result["total"]["listeners"] == 2
+    assert result["confusion"][0]["unsure"] == 1 and result["total"]["wrong_word"] == 2
+    assert research.report(audience="other")["total"]["recognition"] is None
+    for ext in ["md", "csv"]:
+        output = owner.get(API + "results?download=" + ext)
+        assert "fixture" in output.text and "Never Export" not in output.text
+    assert owner.post(API + "quality/2?decision=cleared").is_success
+    assert research.report()["total"]["votes"] == 3
+    assert owner.post(API + "quality/2?decision=excluded").status_code == 409
+
+
+def test_language_desk(owner, monkeypatch):
+    from app import preparation
+
+    monkeypatch.setenv("STUDIO_LIVE_MAYURA", "true")
+    monkeypatch.setenv("STUDIO_LIVE_TTS", "true")
+    monkeypatch.setenv("STUDIO_LIVE_PRISM", "true")
+    sdk = Mock()
+    monkeypatch.setattr(lab, "SarvamAI", sdk)
+    client = sdk.return_value
+    calls = client.text.translate
+    calls.side_effect = lambda **kw: SimpleNamespace(
+        translated_text="The key" if kw["target_language_code"] == "en-IN" else "चाबी",
+        request_id="provider",
+    )
+    languages = owner.get(API + "library").json()["languages"]
+    assert len(languages) == 10
+    for lang, word in zip(
+        ["ta", "hi", "te", "ml", "kn", "mr", "bn", "od", "pa", "gu"],
+        [
+            "தமிழ்",
+            "नमस्ते",
+            "వాక్యం",
+            "മലയാളം",
+            "ಕನ್ನಡ",
+            "मराठी",
+            "বাংলা",
+            "ଓଡ଼ିଆ",
+            "ਪੰਜਾਬੀ",
+            "ગુજરાતી",
+        ],
+    ):
+        assert lab.prompt(word, "happy", lang + "-IN")[0]
+    original = "சாவி"
+    for source, total in [("ta-IN", 19), ("en-IN", 20)]:
+        tamil = source == "ta-IN"
+        key = owner.post(
+            API + "sources",
+            json=dict(
+                original=original if tamil else "The key",
+                language=source,
+                confirm_calls=int(tamil),
+            ),
+        ).json()["id"]
+        route = API + "sources/" + key
+        targets = dict(
+            languages=[x for x in languages if x != source],
+            confirm_calls=total - int(tamil),
+            revision=1,
+        )
+        if tamil:
+            assert owner.post(route + "/translate", json=targets).status_code == 422
+            assert owner.put(
+                route, json=dict(confirmed=True, value="The key", revision=1)
+            ).is_success
+        assert owner.post(route + "/translate", json=targets).json() == {"failed": []}
+        assert calls.call_count == total
+        assert owner.post(route + "/translate", json=targets).status_code == 422
+        assert calls.call_count == total
+        calls.reset_mock()
+    d = next(
+        x
+        for x in owner.get(API + "preparation").json()["drafts"]
+        if x["group_id"] == key and x["language"] == "hi-IN"
+    )
+    assert owner.put(
+        API + "drafts/" + d["id"], json=dict(value="चाबी है", revision=1)
+    ).is_success
+    assert owner.post(
+        route + "/translate",
+        json=dict(languages=["hi-IN"], revision=1, confirm_calls=1),
+    ).is_success
+    assert calls.call_count == 1
+    monkeypatch.setitem(lab.LANGUAGES["hi-IN"], "voice", "test_voice")
+    payload = dict(
+        sentence="चाबी है",
+        language="hi-IN",
+        voice="test_voice",
+        emotions=["sad"],
+        confirm_calls=3,
+        live=True,
+        draft_id=d["id"],
+    )
+    assert owner.post(API + "experiments", json=payload).status_code == 422
+    assert owner.put(
+        API + "drafts/" + d["id"],
+        json=dict(value="चाबी है", revision=2, confirmed=True),
+    ).is_success
+    store.write("update study_drafts set native_reviewed=true where id=?", d["id"])
+    assert owner.post(API + "experiments", json=payload).is_success
+    assert owner.put(
+        route, json=dict(confirmed=True, value="Updated reference", revision=1)
+    ).is_success
+    assert owner.post(API + "experiments", json=payload).status_code == 422
+    client.decisions.create.return_value = SimpleNamespace(
+        answers={
+            "cue": SimpleNamespace(
+                choice="sad", probabilities={k: 0.2 for k in lab.EMOTIONS}
+            )
+        }
+    )
+    for _ in range(2):
+        assert (
+            owner.post(
+                API + "cue",
+                json=dict(language="ta-IN", sentence=original, confirm_calls=1),
+            ).json()["prediction"]
+            == "sad"
+        )
+    assert client.decisions.create.call_count == 1
+    assert client.decisions.create.call_args.kwargs["state"] == original
+
+
+def test_scenes(owner, monkeypatch, batch):
+    from app import scenes, research
+    import io, wave
+
+    lines = [
+        dict(speaker="A", text=DATA["sentence"], emotion="sad", voice=DATA["voice"])
+    ]
+    script = DATA["sentence"]
+    bad = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="[]"))]
+    )
+    good = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(lines)))]
+    )
+    monkeypatch.setenv("STUDIO_LIVE_CHAT", "true")
+    batch.return_value.chat.completions.side_effect = [bad, good]
+    assert (
+        owner.post(API + "suggest", json=dict(script=script, confirm_calls=2)).json()
+        == lines
+    )
+    r = owner.post(
+        API + "scenes",
+        json=dict(
+            script=script,
+            title="Short",
+            language="ta-IN",
+            takes=3,
+            confirm_calls=3,
+            lines=lines,
+        ),
+    ).json()
+    for c in r["clips"]:
+        studio.generate(c["id"], True)
+    info = scenes.details(r["id"])
+    assert info["lines"][0]["winner"] is None
+    take = r["clips"][0]["id"]
+    assert owner.post(API + "scenes/" + r["id"] + "/1/override?clip=" + take).is_success
+    assert scenes.details(r["id"])["lines"][0]["winner"] == take
+    assert research.report()["generation"]["total"] == 15
+    a, b, c = info["lines"][0]["rows"]
+    a.update(matches=4, votes=4)
+    b.update(matches=4, votes=5)
+    c.update(matches=7, votes=10)
+    assert scenes.winner([a, b, c]) == b["id"]
+    a["intended_emotion"] = "neutral"
+    assert scenes.winner([a, b, c]) == a["id"]
+    part = lab.placeholder(1)
+    raw = scenes.stitch([part, part])
+    with wave.open(io.BytesIO(raw)) as w:
+        assert (
+            abs(w.getnframes() / w.getframerate() - 2 * lab.inspect_audio(part) - 0.3)
+            < 0.002
+        )
+    with pytest.raises(ValueError):
+        different = io.BytesIO()
+        with wave.open(different, "wb") as w:
+            w.setparams((2, 2, 44100, 0, "NONE", ""))
+            w.writeframes(bytes(400))
+        scenes.stitch([part, different.getvalue()])
+
+
+def test_private_routes(client):
+    for path in ["results", "results?download=csv", "scenes", "preparation"]:
+        assert client.get(API + path).status_code == 401
+    for path in ["sources", "invitations", "release", "scenes", "suggest", "cue"]:
+        assert client.post(API + path, json={}).status_code == 401
+
+
+def test_approval_stale_before_synthesis(owner, monkeypatch, batch):
+    store.write("insert into study_sources values('s','a','en-IN','a',true,1,'now')")
+    store.write(
+        "insert into study_drafts values('d','s','ta-IN',?,'a',1,true,true)",
+        DATA["sentence"],
+    )
+    item = owner.post(
+        API + "experiments",
+        json=dict(
+            DATA, draft_id="d", emotions=["sad"], takes=1, live=True, confirm_calls=1
+        ),
+    ).json()["clips"][0]
+    store.write("update study_drafts set revision=2,english_reviewed=false")
+    assert (
+        owner.post(
+            API + "clips/" + item["id"] + "/generate?paid=true", json={}
+        ).status_code
+        == 409
+    )
+    batch.return_value.text_to_speech.convert.assert_not_called()

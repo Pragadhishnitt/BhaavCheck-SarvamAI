@@ -1,6 +1,7 @@
 """Standalone HTTPS listener service. Never mount the owner application here."""
 
 import json
+from collections import Counter
 import os
 import secrets
 from pathlib import Path
@@ -66,26 +67,46 @@ def health():
 
 @app.get("/")
 @app.get("/vote")
-def page():
-    return FileResponse(UI / "index.html")
+def page(lang: str = "ta"):
+    if lang not in b.LANGUAGES:
+        raise HTTPException(404, CLOSED)
+    name, native = b.LANGUAGES[lang]
+    html = (
+        (UI / "index.html")
+        .read_text()
+        .replace('lang="ta"', 'lang="' + lang + '"')
+        .replace("தமிழ்", native)
+    )
+    return Response(
+        html.replace("Tamil listening", name + " listening")
+        .replace("your Tamil", "your " + name)
+        .replace("Tamil ·", name + " ·"),
+        media_type="text/html",
+    )
 
 
 @app.get("/listen/{asset}")
-def asset(asset: Literal["vote.js", "vote.css", "icon.svg"]):
+def asset(asset: Literal["vote.js", "vote.css", "icon.svg", "languages.js"]):
     return FileResponse(UI / asset)
 
 
 def context(request: Request, lang: str = "ta"):
-    study, missing = b.configuration()
-    if lang != "ta" or missing or request.url.hostname != os.environ["VOTER_HOST"]:
+    study, missing = b.configuration(lang)
+    if missing or request.url.hostname != os.environ["VOTER_HOST"]:
         raise HTTPException(403, CLOSED)
-    release = os.environ["TA_RELEASE"]
-    sid = b.unpack(request.cookies.get(COOKIE), "session", 86400)
+    release = os.environ[f"{lang.upper()}_RELEASE"]
+    cookie = COOKIE + "-" + lang + "-" + release + ("-scene" if study.scene else "")
+    sid = b.unpack(request.cookies.get(cookie), cookie, 86400)
     if release == "pilot" and not secrets.compare_digest(
-        request.headers.get("x-pilot", "").encode(), os.environ["TA_PILOT_KEY"].encode()
+        request.headers.get("x-pilot", "").encode(),
+        os.environ[f"{lang.upper()}_PILOT_KEY"].encode(),
     ):
         raise HTTPException(403, CLOSED)
-    cohort = release + "-" + b.fingerprint(study.model_dump_json())
+    cohort = (
+        release
+        + ("-scene-" if study.scene else "-study-")
+        + b.fingerprint(study.model_dump_json())
+    )
     if request.url.path != "/api/state" and not sid:
         raise HTTPException(409, STALE)
     sid = sid or uuid4().hex
@@ -97,27 +118,65 @@ def candidates(run, study, sid, cohort):
     # Only completed, cleared responses influence exposure. Pilot and public are separate.
     marks = ",".join("?" for _ in study.clips)
     return run(
-        f"""select c.id,c.intended_emotion,
+        f"""select c.id,c.intended_emotion,e.sentence,c.duration,
         (select count(*) from votes v join listeners l on l.id=v.listener_id
          where v.clip_id=c.id and l.cohort=? and l.quality_status='cleared'
          and l.passed_check and l.completed_at is not null) as n
         from clips c join experiments e on e.id=c.experiment_id
-        join clip_reviews r on r.clip_id=c.id
-        where c.id in ({marks}) and e.language='ta-IN' and e.source='studio'
-        and not e.is_mock and c.active and r.reviewed and c.status='ready'
+        left join clip_reviews r on r.clip_id=c.id
+        left join experiment_details d on d.experiment_id=e.id
+        left join study_drafts draft on draft.id=d.draft_id
+        where (d.draft_id is null or (draft.revision=d.revision and draft.english_reviewed and draft.native_reviewed))
+        and c.id in ({marks}) and e.language=? and e.source='studio'
+        and coalesce(d.scene_id,'')=?
+        and ((?='ta' and r.reviewed) or exists (
+          select 1 from review_items ri where ri.kind='clip' and ri.target=c.id
+          and ri.decision='approved' and ri.decided_at=(
+            select max(latest.decided_at) from review_items latest
+            where latest.target=c.id and latest.kind='clip')))
+        and not e.is_mock and c.active and c.status='ready'
         and c.audio_path=c.id || '.wav' and c.duration>0 and c.duration<=30
         and not exists(select 1 from votes where listener_id=? and clip_id=c.id)
         order by n,random()""",
         cohort,
         *study.clips,
+        study.language + "-IN",
+        study.scene or "",
+        study.language,
         sid,
     ).fetchall()
+
+
+def choose(run, sid, rows):
+    # Draw from the least-exposed tier. Balance labels and wording within that tier.
+    prior = run(
+        """select e.sentence,c.intended_emotion,c.duration from votes v
+      join clips c on c.id=v.clip_id join experiments e on e.id=c.experiment_id
+      where listener_id=? order by v.created_at""",
+        sid,
+    ).fetchall()
+    labels = Counter(x["intended_emotion"] for x in prior)
+    texts = Counter(x["sentence"] for x in prior)
+    long_count = sum(x["duration"] >= 10 for x in prior)
+
+    def rank(c):
+        return (
+            c["n"],
+            int(c["duration"] >= 10 and long_count >= 2),
+            bool(prior and prior[-1]["sentence"] == c["sentence"]),
+            labels[c["intended_emotion"]],
+            texts[c["sentence"]],
+        )
+
+    return min(rows, key=rank)["id"]
 
 
 def available(run, ctx):
     sid, cohort, study = ctx
     choices = candidates(run, study, sid, cohort)
-    if len(choices) < b.SIZE or len({c["intended_emotion"] for c in choices}) < 2:
+    if len(choices) < study.size or (
+        not study.scene and len({c["intended_emotion"] for c in choices}) < 2
+    ):
         raise HTTPException(403, CLOSED)
 
 
@@ -128,7 +187,7 @@ def listener(run, ctx, step=None, lock=False):
     ).fetchone()
     if not row and step is None:
         return None
-    if not row or row["study_language"] != "ta" or row["cohort"] != cohort:
+    if not row or row["study_language"] != study.language or row["cohort"] != cohort:
         raise HTTPException(409, "This session has expired.")
     if step is not None and (step != row["step"] or row["quality_status"] != "pending"):
         raise HTTPException(409, STALE)
@@ -150,13 +209,15 @@ def view(run, ctx):
     row = listener(run, ctx, lock=True)
     if not row:
         available(run, ctx)
-        return dict(stage="join", total=b.SIZE, site=os.environ["TURNSTILE_SITE_KEY"])
+        return dict(
+            stage="join", total=study.size, site=os.environ["TURNSTILE_SITE_KEY"]
+        )
     if row["quality_status"] == "excluded":
         return dict(stage="failed")
     if row["completed_at"]:
         return dict(stage="done")
     ticket = b.signing("audio").dumps([b.fingerprint(sid), row["step"]])
-    common = dict(step=row["step"], audio="/api/audio/" + ticket, total=b.SIZE)
+    common = dict(step=row["step"], audio="/api/audio/" + ticket, total=study.size)
     if not row["passed_check"]:
         return dict(
             stage="check",
@@ -168,10 +229,18 @@ def view(run, ctx):
 
 @app.get("/api/state")
 def state(request: Request, response: Response, ctx=Depends(context)):
-    if not b.unpack(request.cookies.get(COOKIE), "session", 86400):
+    cookie = (
+        COOKIE
+        + "-"
+        + ctx[2].language
+        + "-"
+        + ctx[1].split("-")[0]
+        + ("-scene" if ctx[2].scene else "")
+    )
+    if not b.unpack(request.cookies.get(cookie), cookie, 86400):
         response.set_cookie(
-            COOKIE,
-            b.signing("session").dumps(ctx[0]),
+            cookie,
+            b.signing(cookie).dumps(ctx[0]),
             secure=True,
             httponly=True,
             samesite="strict",
@@ -207,7 +276,7 @@ def join(data: Join, ctx=Depends(context)):
             device,voice_professional,created_at,challenge_hash,step,choices)
             values(?,?,?,?,?,?,?,?,?,?,?) on conflict do nothing""",
             sid,
-            "ta",
+            study.language,
             cohort,
             data.nickname,
             data.first_language,
@@ -297,7 +366,7 @@ def advance(data, ctx):
                 data.wrong_word,
                 now,
             )
-            if count(run, sid) == b.SIZE:
+            if count(run, sid) == study.size:
                 hold = row["early_attempts"] >= 3
                 run(
                     """update listeners set completed_at=?,quality_status=?,reason=?,
@@ -314,8 +383,55 @@ def advance(data, ctx):
         run(
             """update listeners set passed_check=true,current_clip=?,step=?,
             delivered_at=null,duration=null where id=?""",
-            clips[0]["id"],
+            choose(run, sid, clips),
             uuid4().hex,
             sid,
         )
         return view(run, ctx)
+
+
+@app.get("/review")
+def review_page():
+    return FileResponse(UI / "review.html")
+
+
+@app.get("/listen-review.js")
+def review_script():
+    return FileResponse(UI / "review.js")
+
+
+@app.post("/api/review")
+def gateway(request: Request, body: dict):
+    import hashlib
+    import httpx
+    import re
+
+    binding = os.getenv("REVIEW_URL")
+    key = os.getenv("VOTER_SECRET", "")
+    token = request.headers.get("x-invitation", "")
+    if (
+        not binding
+        or len(key) < 32
+        or request.url.hostname != os.getenv("VOTER_HOST")
+        or os.getenv("VOTER_DB_ROTATED") != "yes"
+        or os.getenv("REVIEW_ENABLED") != "yes"
+        or not re.fullmatch(r"[a-zA-Z0-9_-]{43}", token)
+    ):
+        raise HTTPException(403, "Review unavailable.")
+    b.limit(request, b.fingerprint(token), "review")
+    result = httpx.post(
+        binding.rstrip("/") + "/check",
+        json=body,
+        headers={
+            "X-Invitation": token,
+            "X-Service": hashlib.sha256(("review:" + key).encode()).hexdigest(),
+        },
+        timeout=12,
+    )
+    if not result.is_success:
+        raise HTTPException(result.status_code, "Invitation or item unavailable.")
+    data = result.json()
+    if "audio" in data:
+        raw, _ = b.recording(data["audio"])
+        return Response(raw, media_type="audio/wav")
+    return data

@@ -1,6 +1,21 @@
 # BhaavCheck
 
-Can Tamil listeners hear the emotion requested from Sarvam's latest TTS model? This local owner lab compares three AI performances of one sentence. The voice, sentence and requested emotion stay fixed. A, B and C are shuffled on each page load.
+**Can listeners hear the emotion requested from Sarvam's latest TTS model?** BhaavCheck compares repeated performances of the same line. The Tamil study is first. Each language opens independently after review and a phone pilot.
+
+[Open the Tamil listening page](https://bhaavcheck-voting.vercel.app/vote?lang=ta) · A closed page means the round is unavailable.
+
+## How the study works
+
+1. A fluent reviewer checks the wording and pronunciation. Weak emotion is valuable evidence and can be noted separately.
+2. The listener completes a human-recorded comprehension check, then hears up to 12 distinct AI recordings. Listeners can replay, select an emotion or choose “Can’t tell”, and flag a robotic sound or a wrong word.
+3. Recognition is the share of eligible votes matching the requested emotion. Uncertain responses stay in the denominator. The report includes counts, confusion patterns, differences between takes and examples for follow-up.
+4. The scene editor uses separate votes to select performances. It joins compatible recordings with a 300 ms pause between lines.
+
+Only completed, cleared public study rounds count. Owner reviews, private pilots and scenes are separate. First language and professional experience are self-reported and can overlap. Listeners are self-selected, and neither identity nor attention can be guaranteed. Groups with fewer than ten votes are too small for conclusions. Compare matched text and voices before attributing differences to language or passage length.
+
+## Explore the studio
+
+The Library groups recordings by experiment. Review tracks quality issues. Create supports direct native text. Languages manages translation, English back-translation and fluent review. Results shows study findings. Scenes supports manual editing and optional speaker suggestions. External model operations require individual cost confirmation.
 
 ## Run locally
 

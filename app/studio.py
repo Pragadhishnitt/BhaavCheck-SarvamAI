@@ -84,6 +84,11 @@ class Experiment(BaseModel):
     takes: int = Field(default=3, ge=1, le=5)
     live: bool = False
     confirm_calls: int = 0
+    draft_id: str | None = None
+    pair_group: str | None = Field(default=None, max_length=64)
+    scene_id: str | None = None
+    line_order: int | None = Field(default=None, ge=1, le=100)
+    speaker: str | None = Field(default=None, max_length=60)
 
 
 def create(data, source="studio", imported=None):
@@ -128,6 +133,68 @@ def create(data, source="studio", imported=None):
             data.takes,
             not data.live,
             source,
+        )
+        from app.research import sentences
+
+        wording = next(iter(prompts.values()))[0]
+        revision = None
+        if data.draft_id:
+            draft = store.execute(
+                db,
+                """select * from study_drafts where id=? and language=?
+              and english_reviewed and native_reviewed and back_translation<>''""",
+                data.draft_id,
+                data.language,
+            ).fetchone()
+            if (
+                not draft
+                or unicodedata.normalize("NFC", draft["wording"].strip()) != wording
+            ):
+                raise HTTPException(
+                    422, "This translation needs current English and native approval."
+                )
+            revision = draft["revision"]
+        elif store.execute(
+            db,
+            "select 1 from study_drafts where language=? and wording=?",
+            data.language,
+            wording,
+        ).fetchone():
+            raise HTTPException(422, "Use the approved version from Languages.")
+        if data.scene_id and (
+            not data.line_order
+            or not data.speaker
+            or len(data.emotions) != 1
+            or not store.execute(
+                db,
+                "select 1 from scenes where id=? and language=?",
+                data.scene_id,
+                data.language,
+            ).fetchone()
+        ):
+            raise HTTPException(422, "Check the scene, voice and line order.")
+        settings = json.dumps(
+            dict(
+                voice=data.voice,
+                language=data.language,
+                takes=data.takes,
+                emotions=data.emotions,
+                codec="wav",
+            )
+        )
+        store.execute(
+            db,
+            """insert into experiment_details(experiment_id,draft_id,revision,pair_group,scene_id,
+            line_order,speaker,sentence_count,settings) values(?,?,?,?,?,?,?,?,?)""",
+            eid,
+            data.draft_id,
+            revision,
+            data.pair_group or None,
+            data.scene_id,
+            data.line_order,
+            data.speaker,
+            sentences(wording),
+            settings,
         )
         pending = []
         for e, (_, tagged) in prompts.items():
@@ -174,16 +241,10 @@ def create(data, source="studio", imported=None):
 def voices(lang):
     if lang not in lab.LANGUAGES:
         return []
-    return list(
-        dict.fromkeys(
-            [lab.LANGUAGES[lang]["voice"]]
-            + [
-                v.strip()
-                for v in os.getenv("STUDIO_EXTRA_VOICES", "").split(",")
-                if v.strip()
-            ]
-        )
-    )
+    names = lab.LANGUAGES[lang]["voice"].split(",")
+    if lang == "ta-IN":
+        names += os.getenv("STUDIO_EXTRA_VOICES", "").split(",")
+    return list(dict.fromkeys(v.strip() for v in names if v.strip()))
 
 
 def import_local():
@@ -213,8 +274,8 @@ def import_local():
 
 
 SELECT = """select c.*,e.sentence,e.language,e.voice,e.is_mock,e.created_at,e.source,
- r.flags,r.notes,r.reviewed from clips c join experiments e on c.experiment_id=e.id
- left join clip_reviews r on c.id=r.clip_id """
+ d.scene_id,d.line_order,d.speaker,d.draft_id,d.pair_group,d.sentence_count,r.flags,r.notes,r.reviewed from clips c join experiments e on c.experiment_id=e.id
+ left join experiment_details d on d.experiment_id=e.id left join clip_reviews r on c.id=r.clip_id """
 
 
 def one(cid):
@@ -255,6 +316,13 @@ def generate(cid, paid):
         or r["source"] != "studio"
     ):
         raise HTTPException(403, "Live generation requires confirmation.")
+    if r["draft_id"] and not store.rows(
+        """select d.id from study_drafts d join experiment_details x
+            on d.id=x.draft_id and x.revision=d.revision
+            where x.experiment_id=? and d.english_reviewed and d.native_reviewed""",
+        r["experiment_id"],
+    ):
+        raise HTTPException(409, "This draft changed. Review its latest version first.")
     if not store.write(
         "update clips set status='generating' where id=? and status in ('queued','failed')",
         cid,
@@ -263,8 +331,8 @@ def generate(cid, paid):
     start = time.monotonic()
     history = json.loads(r["history"])
     meta = {"attempts": 0, "started": now()}
+    warnings, request_id = [], None
     try:
-        warnings, request_id = [], None
         client = lab.SarvamAI(
             api_subscription_key=os.environ["SARVAM_API_KEY"], timeout=90
         )
@@ -289,7 +357,15 @@ def generate(cid, paid):
         err = f"Generation or storage failed ({getattr(exc, 'status_code', type(exc).__name__)})."
         path = duration = None
     ms = round((time.monotonic() - start) * 1000)
-    history.append(dict(meta, latency_ms=ms, error=err, request_id=request_id))
+    history.append(
+        dict(
+            meta,
+            latency_ms=ms,
+            error=err,
+            request_id=request_id,
+            warnings=[clean(w) for w in warnings],
+        )
+    )
     store.write(
         """update clips set status=?,error=?,audio_path=?,duration=?,latency_ms=?,
               request_id=?,warnings=?,history=? where id=?""",
@@ -299,7 +375,7 @@ def generate(cid, paid):
         duration,
         ms,
         request_id,
-        json.dumps(warnings),
+        clean(json.dumps(warnings)),
         json.dumps(history),
         cid,
     )
@@ -307,7 +383,7 @@ def generate(cid, paid):
         "error": err,
         "duration": duration,
         "latency_ms": ms,
-        "request_id": request_id,
+        "request_id": clean(request_id),
         "warnings": [clean(w) for w in warnings],
     }
 
@@ -322,13 +398,25 @@ def transcribe(cid, paid):
         client = lab.SarvamAI(
             api_subscription_key=os.environ["SARVAM_API_KEY"], timeout=90
         )
-        text = client.speech_to_text.transcribe(
+        started = time.monotonic()
+        response = client.speech_to_text.transcribe(
             file=("clip.wav", store.get(cid), "audio/wav"),
             model="saaras:v4",
             mode="verbatim",
             language_code=r["language"],
             request_options={"max_retries": 0},
-        ).transcript
+        )
+        text = response.transcript
+        store.write(
+            "insert into product_requests values(?,?,?,?,?,?,?)",
+            uuid4().hex,
+            "STT",
+            cid,
+            getattr(response, "request_id", None),
+            now(),
+            round((time.monotonic() - started) * 1000),
+            True,
+        )
         if not text.strip():
             raise ValueError()
     except Exception:

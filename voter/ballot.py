@@ -1,6 +1,7 @@
 """Private voter configuration and infrastructure. No owner or synthesis imports."""
 
 import hmac
+import logging
 import re
 from urllib.parse import urlparse
 import io
@@ -19,7 +20,21 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, StringConstraints
 from typing import Annotated
 
+# Vercel's development runner enables INFO logs including HTTP query strings.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 SIZE = 12
+LANGUAGES = {
+    "ta": ("Tamil", "தமிழ்"),
+    "hi": ("Hindi", "हिन्दी"),
+    "te": ("Telugu", "తెలుగు"),
+    "ml": ("Malayalam", "മലയാളം"),
+    "kn": ("Kannada", "ಕನ್ನಡ"),
+    "bn": ("Bengali", "বাংলা"),
+    "mr": ("Marathi", "मराठी"),
+    "gu": ("Gujarati", "ગુજરાતી"),
+    "pa": ("Punjabi", "ਪੰਜਾਬੀ"),
+    "od": ("Odia", "ଓଡ଼ିଆ"),
+}
 Identifier = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 Choice = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)
@@ -27,11 +42,17 @@ Choice = Annotated[
 
 
 class Study(BaseModel, extra="forbid"):
-    clips: list[Identifier] = Field(min_length=SIZE, max_length=100)
+    clips: list[Identifier] = Field(min_length=1, max_length=100)
     recording: Identifier
     choices: list[Choice] = Field(min_length=4, max_length=4)
     answer: int = Field(ge=0, le=3, strict=True)
     human_reviewed: bool
+    language: str = "ta"
+    scene: Identifier | None = None
+
+    @property
+    def size(self):
+        return min(SIZE, len(self.clips)) if self.scene else SIZE
 
 
 def signing(purpose):
@@ -51,8 +72,11 @@ def fingerprint(value):
     ).hex()
 
 
-def configuration():
+def configuration(lang="ta"):
     """Return private blockers only to the operator."""
+    if lang not in LANGUAGES:
+        return None, ["Unknown language"]
+    prefix = lang.upper()
     missing = [
         key
         for key in (
@@ -69,13 +93,26 @@ def configuration():
         missing.append("VOTER_SECRET (32+ characters)")
     if os.getenv("VOTER_DB_ROTATED") != "yes":
         missing.append("database password rotation")
-    if os.getenv("TA_SHARING_APPROVED") != "yes":
+    if os.getenv(f"{prefix}_SHARING_APPROVED") != "yes":
         missing.append("audio sharing approval")
     study = None
     try:
-        study = Study.model_validate_json(os.getenv("TA_STUDY", ""))
+        manifest = os.getenv(f"{prefix}_STUDY", "")
         if (
-            len(set(study.clips)) != len(study.clips)
+            not manifest
+            and not missing
+            and os.getenv(f"{prefix}_RELEASE") in ("pilot", "public")
+        ):
+            with transaction() as run:
+                row = run(
+                    "select manifest from study_releases where language=?", lang
+                ).fetchone()
+                manifest = row["manifest"] if row else ""
+        study = Study.model_validate_json(manifest)
+        study.language = lang
+        if (
+            len(study.clips) < study.size
+            or len(set(study.clips)) != len(study.clips)
             or study.recording in study.clips
             or len(set(c.casefold() for c in study.choices)) != 4
             or not study.human_reviewed
@@ -83,12 +120,12 @@ def configuration():
             missing.append("distinct clips and reviewed human check")
     except ValueError:
         missing.append("valid TA_STUDY")
-    release = os.getenv("TA_RELEASE")
+    release = os.getenv(f"{prefix}_RELEASE")
     if release == "pilot":
-        if len(os.getenv("TA_PILOT_KEY", "")) < 24:
+        if len(os.getenv(f"{prefix}_PILOT_KEY", "")) < 24:
             missing.append("private pilot key")
     elif release == "public":
-        if os.getenv("TA_PHONE_VERIFIED") != "yes":
+        if os.getenv(f"{prefix}_PHONE_VERIFIED") != "yes":
             missing.append("successful phone pilot")
     else:
         missing.append("release closed")
@@ -134,6 +171,7 @@ def limit(request, sid, action):
         "check": (6, 100),
         "vote": (40, 600),
         "audio": (60, 900),
+        "review": (180, 1200),
         "state": (60, 900),
     }[action]
     now = time()

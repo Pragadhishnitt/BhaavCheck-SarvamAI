@@ -5,6 +5,17 @@ const title=s=>s[0].toUpperCase()+s.slice(1)
 const voiceName=s=>s.split('_').map(title).filter(v=>v!=='Ta').join(' · ')
 const date=c=>new Date(c.created_at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})
 const local=c=>c.source==='local'
+const isLong=c=>c.duration>=10
+function trace(c){
+ const line=node('div','','trace')
+ if(isLong(c))line.append(node('span','Long','longMark'))
+ line.append(node('small','Request ID'), node('code',c.request_id||'Unavailable'))
+ if(c.request_id)line.append(button('Copy',async()=>{
+   try{await navigator.clipboard.writeText(c.request_id);message('Request ID copied.')}
+   catch{message('Select the ID to copy it manually.')}
+ },'link'))
+ return line
+}
 const pending=c=>c.status==='ready' && c.active && !c.reviewed
 const issues=c=>[...c.flags,...c.warnings,c.error,c.stt_error,
   c.missing.length?'Missing: '+c.missing.join(' '):'',c.extra.length?'Extra: '+c.extra.join(' '):''].filter(Boolean)
@@ -78,7 +89,7 @@ async function load(){
  data=db
  clips=[...db.clips,...files.filter(c=>!db.clips.some(x=>x.source===c.experiment_id.slice(6)))].sort((a,b)=>b.created_at.localeCompare(a.created_at))
  $('#storage').textContent=data.remote?'Private Supabase · Local files stay on this device':'Local storage'
- $('#voice').replaceChildren(...data.voices.map(v=>new Option(voiceName(v),v)))
+ configureLanguages()
  $('#sttLabel').hidden=!data.stt
  counts()
  preview()
@@ -92,7 +103,7 @@ async function start(session){
  try{await load()}catch(err){$('#loading').textContent='Unable to load recordings. Reload to retry.';throw err}
  $('#loading').hidden=$('#login').hidden=true
  $('#work').hidden=$('nav').hidden=$('#logout').hidden=false
- show(clips.length?'library':'new')
+ show(location.pathname.startsWith('/scene/')?'scenes':location.pathname==='/results'?'results':clips.length?'library':'new')
 }
 $('#login').onsubmit=async e=>{
  e.preventDefault()
@@ -112,6 +123,9 @@ function show(next){
  }
  if(next==='library')render()
  if(next==='queue')review()
+ if(next==='results')findings()
+ if(next==='languages')refreshDesk()
+ if(next==='scenes')loadScenes()
  window.scrollTo(0,0)
 }
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>{focusId='';$('#scope').value='';show(b.dataset.tab)}
@@ -225,9 +239,9 @@ function render(keepPlaying=false){
  }else stop()
  const filter=$('#state').value,query=$('#search').value.trim().toLowerCase()
  const results=clips.filter(c=>
-  (c.sentence+' '+c.voice+' '+c.intended_emotion).toLowerCase().includes(query)&&
+  (c.sentence+' '+c.voice+' '+c.intended_emotion+' '+(c.request_id||'')).toLowerCase().includes(query)&&
   (!$('#emotion').value||c.intended_emotion===$('#emotion').value)&&
-  (!filter||({Flagged:issues(c).length,Pending:pending(c),Reviewed:c.reviewed,Inactive:!c.active,Failed:c.status==='failed',Queued:c.status==='queued'})[filter]))
+  (!filter||({Long:isLong(c),Flagged:issues(c).length,Pending:pending(c),Reviewed:c.reviewed,Inactive:!c.active,Failed:c.status==='failed',Queued:c.status==='queued'})[filter]))
  const batches=groups(results)
  if(!batches.has(selected))selected=batches.keys().next().value
  const list=$('#batches'),panel=$('#experiment')
@@ -237,7 +251,7 @@ function render(keepPlaying=false){
   const c=batch[0]
   const b=button('',()=>{selected=id;emotion='';render();if(innerWidth<761)panel.scrollIntoView({block:'start'})},'batch'+(id===selected?' active':''))
   const labels=[...new Set(batch.map(c=>title(c.intended_emotion)))].join(' · ')
-  b.append(node('small',labels,'kicker'),node('strong',c.sentence),node('small',quantity(batch.length,'take')+' · '+date(c)))
+  b.append(node('small',(batch.some(isLong)?'Long · ':'')+labels,'kicker'),node('strong',c.sentence),node('small',quantity(batch.length,'take')+' · '+date(c)))
   list.append(b)
  }
  if(!selected){
@@ -246,9 +260,9 @@ function render(keepPlaying=false){
  }
  const batch=batches.get(selected),c=batch[0]
  const heading=node('div','','between')
- heading.append(node('span',voiceName(c.voice)+' · Tamil','kicker'),node('span',local(c)?'Local only':data.remote?'Private Supabase':'Local storage','pill'))
+ heading.append(node('span',voiceName(c.voice)+' · '+data.languages[c.language].name,'kicker'),node('span',local(c)?'Local only':data.remote?'Private Supabase':'Local storage','pill'))
  const text=node('h3',c.sentence)
- text.lang='ta'
+ text.lang=c.language
  panel.append(heading,text,node('small',date(c)+' · '+batch.filter(pending).length+' pending review'))
  const labels=[...new Set(batch.map(x=>x.intended_emotion))]
  if(!labels.includes(emotion))emotion=labels[0]
@@ -270,7 +284,7 @@ function render(keepPlaying=false){
   }
   if(old.has(item.id)){
    const track=old.get(item.id)
-   panel.append(track)
+   panel.append(track,trace(item))
    tracks.push(track)
    continue
   }
@@ -278,7 +292,7 @@ function render(keepPlaying=false){
   const action=button(!item.active?'Inactive':item.reviewed?'Reviewed ✓':issues(item).length?'Flagged':'Review →',()=>openReview(item),'review'+(item.reviewed?' reviewed':''))
   track.append(action)
   tracks.push(track)
-  panel.append(track)
+  panel.append(track,trace(item))
  }
  const foot=node('div','','info')
  if(tracks.length>1)foot.append(button('▶  Play all',()=>{
@@ -292,7 +306,8 @@ function render(keepPlaying=false){
  if(local(c))foot.append(button('Blind listen ↗',()=>location.href='/lab'))
  foot.append(button('Reuse settings',()=>{
   $('#sentence').value=c.sentence
-  $('#voice').value=c.voice
+  clearDraft();selectLanguage(c.language);$('#voice').value=c.voice
+  draftId=c.draft_id||null;$('#pair').value=c.pair_group||''
   const original=clips.filter(x=>x.experiment_id===selected)
   $('#takes').value=Math.max(...original.map(x=>x.take_no))
   document.querySelectorAll('#emotions input').forEach(i=>i.checked=original.some(x=>x.intended_emotion===i.value))
@@ -323,11 +338,11 @@ function review(){
  focusId=c.id
  const top=node('div','','between')
  top.append(node('span',title(c.intended_emotion)+' · '+voiceName(c.voice),'kicker'),node('small',!c.active?'Inactive':c.reviewed?'Reviewed':list.length+' left to review'))
- box.append(top,node('h3',c.sentence),player(c))
+ box.append(top,node('h3',c.sentence),player(c),trace(c))
  const details=node('details')
  details.append(node('summary','Transcript & recording details'),
    node('p',c.transcript||'No transcript. Listen to check the wording.'),
-   node('small',[local(c)?'Local only':date(c),c.latency_ms+' ms',c.request_id].filter(Boolean).join(' · ')))
+   node('small',[local(c)?'Local only':date(c),c.latency_ms+' ms'].filter(Boolean).join(' · ')))
  if(!local(c)&&data.stt&&c.duration<=30){
   const transcribe=button('Transcribe',async()=>{
    if(!await confirmCost('Transcribe this take?','Send this recording to Sarvam for one paid transcription.','Transcribe'))return
@@ -397,9 +412,9 @@ function preview(){
  $('#total').textContent=total+(total===1?' take':' takes')
  $('#cost').textContent=quantity(list.length,'emotion')+' × '+quantity(takes,'take')+'\n'+quantity(total,'synthesis call')+' · '+quantity(data.stt&&$('#stt').checked?total:0,'transcription call')
  $('#explain').textContent=data.tts?'Uses Sarvam credits. You’ll confirm the exact batch before generation.':'Generation is disabled. Check the live speech settings on the server.'
- $('#run').disabled=busy||!data.tts||!total
+ $('#run').disabled=busy||!data.tts||!total||!$('#voice').value
  $('#all').textContent=list.length===5?'Clear all':'Select all'
- return {sentence,voice:$('#voice').value,language:$('#language').value,emotions:list,takes,live:true,confirm_calls:total}
+ return {sentence, draft_id:draftId,pair_group:$('#pair').value,voice:$('#voice').value,language:$('#language').value,emotions:list,takes,live:true,confirm_calls:total}
 }
 $('#setup').oninput=preview
 function setBusy(value){
@@ -445,8 +460,8 @@ $('#setup').onsubmit=async e=>{
  e.preventDefault()
  if(busy||!data.tts)return
  const params=preview(),stt=data.stt&&$('#stt').checked
- if(!/[\u0b80-\u0bff]/.test(params.sentence)||/[<>\[\]\r\n]/.test(params.sentence)){
-  message('Use one line of Tamil text without tags.');return
+ if(!params.sentence||/[<>\[\]\r\n]/.test(params.sentence)){
+  message('Use one line of text without tags.');return
  }
  if(!await confirmCost('Generate '+params.confirm_calls+' paid take'+(params.confirm_calls===1?'':'s')+'?',
     params.sentence+'\n\n'+voiceName(params.voice)+' · '+params.emotions.map(title).join(', ')+'\n'+$('#cost').textContent+'\n\nAudio will be saved '+(data.remote?'in private Supabase.':'on this computer.'),'Use credits & generate'))return
@@ -460,3 +475,57 @@ $('#setup').onsubmit=async e=>{
  }finally{setBusy(false)}
 }
 api('session').then(start)
+
+function table(parent,heading,rows,keys){
+ const wrap=node('div','','panel reportBlock'),scroller=node('div','','scrollTable')
+ wrap.append(node('h2',heading))
+ if(!rows.length)wrap.append(node('p','No data in this selection yet.'))
+ else{
+  const t=node('table'),tr=t.createTHead().insertRow(),body=t.createTBody()
+  for(const k of keys)tr.append(node('th',title(k.replaceAll('_',' '))))
+  for(const r of rows){
+   const row=body.insertRow()
+   for(const k of keys){
+    const cell=row.insertCell()
+    cell.textContent=r[k]==null?'—':r[k]+(k==='recognition'?'%':'')
+    if(k==='caution'&&r[k])cell.className='caution'
+   }
+  }
+  scroller.append(t);wrap.append(scroller)
+ }
+ parent.append(wrap)
+}
+let reportSeq=0
+async function findings(){
+ const seq=++reportSeq
+ const box=$('#report'),path='results?language='+$('#studyLanguage').value+'&audience='+$('#audience').value
+ box.replaceChildren(node('p','Loading results…'))
+ const r=await api(path)
+ if(seq!==reportSeq)return
+ for(const ext of ['csv','md'])$('#'+ext).href='/api/admin/'+path+'&download='+ext
+ const cards=node('div','','fields metrics')
+ for(const [heading,value] of Object.entries({Listeners:r.total.listeners,Votes:r.total.votes,Recognition:r.total.votes?r.total.recognition+'%':'—'})){
+  const metric=node('div','','panel');metric.append(node('small',heading),node('h2',String(value)));cards.append(metric)
+ }
+ box.replaceChildren(cards,node('p',r.total.votes?r.total.caution:'No eligible votes yet. Pilot responses, owner reviews and scenes stay separate.'))
+ const summary=['group','listeners','votes','recognition','caution']
+ if(r.evidence.length)table(box,'Takes to investigate · at least 10 votes',r.evidence,['request_id','language','intended_emotion','alternative','heard','recognition','listeners','votes','robotic','wrong_word'])
+ table(box,'Intended emotion → heard emotion',r.confusion,[...summary,...emotions,'unsure','robotic','wrong_word'])
+ table(box,'Language and voice',r.voices,summary)
+ table(box,'Playback device',r.devices,summary)
+ table(box,'Matched passages by sentence count',r.fading,summary)
+ const g=r.generation
+ box.append(node('p',g.total+' study takes · '+g.errors+' failures · '+g.warnings+' with warnings · '+g.missing+' missing-word flags · '+(g.latency??'—')+' ms mean latency. Generation metrics include all listener groups.'))
+ table(box,'Per-take evidence',r.takes,['experiment','take_no','intended_emotion','listeners','votes','recognition','caution','robotic','wrong_word','request_id','prediction','probabilities','warnings','missing_words_flag','latency_ms','error'])
+ table(box,'Public session quality · all listener groups',r.quality,['study_language','quality_status','reason','sessions'])
+ for(const h of r.held){
+  const row=node('div','','panel tools')
+  row.append(node('strong',h.study_language+' · '+h.early_attempts+' early attempts · '+h.id.slice(0,8)))
+  for(const value of ['cleared','excluded'])row.append(button(value==='cleared'?'Clear':'Exclude',async()=>{
+   if(!confirm('Mark this session '+value+'?'))return
+   await api('quality/'+h.id+'?decision='+value,{});await findings()
+  }))
+  box.append(row)
+ }
+}
+$('#audience').onchange=$('#studyLanguage').onchange=$('#reloadResults').onclick=findings

@@ -347,3 +347,222 @@ def test_balancing_and_expired_link(study, monkeypatch):
     refreshed = other.get("/api/state").json()
     assert refreshed["step"] == data["step"]
     assert other.get(refreshed["audio"]).is_success
+
+
+def test_invited_review(study):
+    from review.main import review, Action
+    from fastapi import HTTPException
+    import time
+
+    digest = "x" * 64
+    with b.transaction() as run:
+        run(
+            "insert into review_invites values(?,'ta-IN',?,false,'today')",
+            digest,
+            time.time() + 3600,
+        )
+        run(
+            "insert into review_items(invite,kind,target,revision) values(?,'clip',?,1)",
+            digest,
+            ROUNDS[0],
+        )
+        row = review(run, digest, Action(operation="list"))["items"][0]
+        assert row["emotion"] == "sad" and "request_id" not in row
+        with pytest.raises(HTTPException):
+            review(run, digest, Action(operation="audio", target=ROUNDS[1]))
+        assert review(
+            run,
+            digest,
+            Action(
+                operation="save",
+                target=ROUNDS[0],
+                decision="approved",
+                note="heard clearly",
+            ),
+        )["saved"]
+        assert run("select count(*) as n from votes").fetchone()["n"] == 0
+        run("update review_invites set revoked=true")
+        with pytest.raises(HTTPException):
+            review(run, digest, Action(operation="list"))
+
+
+def test_languages_stay_independent(study, monkeypatch):
+    c = browser()
+    for lang, (name, native) in b.LANGUAGES.items():
+        assert native in c.get("/vote?lang=" + lang).text
+        if lang != "ta":
+            assert c.get("/api/state?lang=" + lang).status_code == 403
+    for key in ("RELEASE", "STUDY", "PHONE_VERIFIED", "SHARING_APPROVED"):
+        monkeypatch.setenv("TE_" + key, os.environ["TA_" + key])
+    assert c.get("/api/state?lang=te").status_code == 403
+    with b.transaction() as run:
+        run("update experiments set language='te-IN'")
+    assert c.get("/api/state?lang=te").status_code == 403
+    with b.transaction() as run:
+        run("insert into review_invites values('i','te-IN',0,false,'now')")
+        run(
+            "insert into review_items select 'i','clip',id,1,'approved','',12 from clips"
+        )
+    assert c.get("/api/state?lang=te").json()["stage"] == "join"
+    assert c.get("/api/state?lang=ta").status_code == 403
+    assert c.post("/api/join?lang=te", json=PROFILE).is_success
+    assert (
+        c.post(
+            "/api/vote?lang=ta", json={"step": CHECK, "emotion": "angry"}
+        ).status_code
+        == 409
+    )
+
+
+def test_pilot_then_public_and_manifests(study, monkeypatch):
+    c = browser()
+    monkeypatch.setenv("TA_RELEASE", "pilot")
+    monkeypatch.setenv("TA_PILOT_KEY", "p" * 32)
+    c.headers["x-pilot"] = "p" * 32
+    assert passed(c, study)["stage"] == "vote"
+    with b.transaction() as run:
+        run("insert into study_releases values('ta',?,'today')", os.environ["TA_STUDY"])
+    monkeypatch.delenv("TA_STUDY")
+    monkeypatch.setenv("TA_RELEASE", "public")
+    assert start(c, "public").json()["stage"] == "check"
+    with b.transaction() as run:
+        assert (
+            run("select count(distinct cohort) as n from listeners").fetchone()["n"]
+            == 2
+        )
+
+
+def test_fewest_votes_then_mix(study):
+    with b.transaction() as run:
+        run("update experiments set sentence='other' where id=?", ROUNDS[2])
+    client = browser()
+    data = passed(client, study)
+    assert client.get(data["audio"]).is_success
+    study[0] += 3
+    assert client.post(
+        "/api/vote", json=dict(step=data["step"], emotion="unsure")
+    ).is_success
+    with b.transaction() as run:
+        prev = run(
+            """select v.listener_id,e.sentence,c.intended_emotion from votes v join clips c
+          on v.clip_id=c.id join experiments e on e.id=c.experiment_id"""
+        ).fetchone()
+        same = dict(
+            id="same",
+            n=0,
+            duration=2,
+            sentence=prev["sentence"],
+            intended_emotion=prev["intended_emotion"],
+        )
+        other = dict(same, id="other", sentence="new sentence")
+        assert v.choose(run, prev["listener_id"], [same, other]) == "other"
+        assert v.choose(run, prev["listener_id"], [same, dict(other, n=1)]) == "same"
+
+
+def test_scene_pool_separation(study, monkeypatch):
+    manifest = json.loads(os.environ["TA_STUDY"])
+    manifest.update(clips=ROUNDS[:2], scene=CHECK)
+    monkeypatch.setenv("TA_STUDY", json.dumps(manifest))
+    with b.transaction() as run:
+        run(
+            "insert into scenes(id,title,language,created_at) values(?,'title','ta-IN','today')",
+            CHECK,
+        )
+        for i, cid in enumerate(ROUNDS[:2]):
+            run(
+                "insert into experiment_details(experiment_id,scene_id,line_order,sentence_count,settings) values(?,?,?,1,'{}')",
+                cid,
+                CHECK,
+                i + 1,
+            )
+    c = browser()
+    data = passed(c, study)
+    assert data["total"] == 2 and "scene" not in data
+    for _ in range(2):
+        assert c.get(data["audio"]).is_success
+        study[0] += 3
+        data = c.post(
+            "/api/vote", json=dict(step=data["step"], emotion="neutral")
+        ).json()
+    assert data == {"stage": "done"}
+    with b.transaction() as run:
+        assert (
+            run("select cohort from listeners")
+            .fetchone()["cohort"]
+            .startswith("public-scene-")
+        )
+    manifest.pop("scene")
+    manifest.update(clips=ROUNDS)
+    monkeypatch.setenv("TA_STUDY", json.dumps(manifest))
+    assert browser().get("/api/state").status_code == 403
+
+
+def test_review_to_release_to_findings(study, monkeypatch):
+    """Only temporary database rows and in-process audio fixtures."""
+    import base64, hashlib, contextlib
+    from app import store, lab, preparation, research
+    from review.main import review, Action
+    from fastapi import HTTPException
+    from unittest.mock import Mock
+
+    # Adapt the studio connection interface to the disposable voter store.
+    @contextlib.contextmanager
+    def isolated():
+        with b.transaction() as run:
+            yield run
+
+    monkeypatch.setattr(store, "connection", isolated)
+    monkeypatch.setattr(store, "execute", lambda run, sql, *args: run(sql, *args))
+    monkeypatch.setattr(store, "REMOTE", True)
+    upload = Mock()
+    monkeypatch.setattr(store, "put", upload)
+    monkeypatch.setenv("ML_RELEASE", "public")
+    monkeypatch.setenv("ML_SHARING_APPROVED", "yes")
+    monkeypatch.setenv("ML_PHONE_VERIFIED", "yes")
+    with b.transaction() as run:
+        run("update experiments set language='ml-IN'")
+    manifest = preparation.Manifest(
+        language="ml",
+        choices=["a", "b", "c", "d"],
+        answer=1,
+        ids=ROUNDS,
+        recording=base64.b64encode(lab.placeholder(1)).decode(),
+        human_reviewed=True,
+    )
+    with pytest.raises(HTTPException):
+        preparation.prepare(manifest)
+    upload.assert_not_called()
+    link = preparation.invite(
+        preparation.Invite(language="ml-IN", kind="clip", ids=ROUNDS)
+    )["link"]
+    digest = hashlib.sha256(link.split("#invite=")[1].encode()).hexdigest()
+    for cid in ROUNDS:
+        with b.transaction() as run:
+            review(
+                run, digest, Action(operation="save", target=cid, decision="approved")
+            )
+    assert preparation.prepare(manifest) == {"count": 12}
+    upload.assert_called_once()
+    preparation.revoke(digest)
+    with b.transaction() as run:
+        with pytest.raises(HTTPException):
+            review(run, digest, Action(operation="list"))
+    c = browser()
+    assert c.get("/api/state?lang=ml").json()["stage"] == "join"
+    state = c.post(
+        "/api/join?lang=ml", json=dict(PROFILE, first_language="മലയാളം")
+    ).json()
+    for i in range(13):
+        assert c.get(state["audio"] + "?lang=ml").is_success
+        study[0] += 3
+        fields = (
+            {"choice": state["choices"].index("b")} if not i else {"emotion": "unsure"}
+        )
+        state = c.post(
+            "/api/" + state["stage"] + "?lang=ml",
+            json=dict(step=state["step"], **fields),
+        ).json()
+    assert state == {"stage": "done"}
+    result = research.report("ml", "native")
+    assert result["total"]["listeners"] == 1 and result["total"]["unsure"] == 12
+    assert not research.report("ta")["total"]["votes"]

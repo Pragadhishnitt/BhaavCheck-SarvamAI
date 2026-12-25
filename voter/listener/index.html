@@ -6,6 +6,7 @@
 <title>BhaavCheck · Listening test</title>
 <link rel="icon" href="/listen/icon.svg">
 <link rel="stylesheet" href="/listen/vote.css">
+<script src="/listen/languages.js" defer></script>
 <script src="/listen/vote.js" defer></script>
 </head>
 <body>
@@ -14,12 +15,13 @@
 <div id="notice" role="alert" hidden></div>
 <section id="message"><h1>Getting ready…</h1><p></p><button hidden>Try again</button></section>
 <form hidden id="join">
-<div class="eyebrow"><span lang="ta">தமிழ்</span> · <span id="size"></span> short clips</div>
+<div class="eyebrow"><span lang="ta">தமிழ்</span> · <span id="size"></span> clips</div>
 <h1>Tamil listening test</h1>
+<p id="nativePrompt"></p>
 <p>Listen to AI voices and tell us what you hear. Start with a human voice to check your Tamil. No account or microphone needed.</p>
 <label>Nickname<input name="nickname" required maxlength="32" autocomplete="off" placeholder="Choose a nickname"></label>
 <label>First language<input name="first_language" required maxlength="50" list="languages" placeholder="Your first language" autocomplete="off"></label>
-<datalist id="languages"><option>Tamil</option><option>English</option><option>Hindi</option><option>Telugu</option><option>Malayalam</option><option>Kannada</option></datalist>
+<datalist id="languages"><option>Tamil</option><option>English</option><option>Hindi</option><option>Telugu</option><option>Malayalam</option><option>Kannada</option><option>Bengali</option><option>Marathi</option><option>Gujarati</option><option>Punjabi</option><option>Odia</option></datalist>
 <fieldset><legend>Listening on</legend><div class="grid">
 <label><input type="radio" name="device" value="headphones" required>Headphones</label>
 <label><input type="radio" name="device" value="speaker">Speaker</label>

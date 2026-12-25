@@ -1,6 +1,7 @@
 """One data model for local SQLite and the project's private PostgreSQL database."""
 
 import os
+import logging
 import sqlite3
 from contextlib import contextmanager
 from urllib.parse import urlparse
@@ -12,6 +13,7 @@ from psycopg_pool import ConnectionPool
 
 from app import lab
 
+logging.getLogger("httpx").setLevel(logging.WARNING)
 SCHEMA = (lab.ROOT / "migrations/001_studio.sql").read_text()
 HOME = lab.DATA / "studio"
 REMOTE = os.getenv("STUDIO_BACKEND", "local") == "supabase"
@@ -48,6 +50,12 @@ def connection():
             "select 1 from sqlite_master where name='experiments'"
         ).fetchone():
             db.executescript(SCHEMA.split("ALTER TABLE")[0] + "COMMIT;")
+        if not db.execute(
+            "select 1 from sqlite_master where name='study_releases'"
+        ).fetchone():
+            for name in ("002_voting.sql", "003_research.sql"):
+                sql = (lab.ROOT / "migrations" / name).read_text()
+                db.executescript(sql.split("ALTER TABLE")[0] + "COMMIT;")
     try:
         with db:
             yield db

@@ -1,6 +1,6 @@
 # BhaavCheck: build specification
 
-You are a coding agent building this from an empty folder. Build in the milestone order in section 11. After each milestone, run the tests, commit, and report what works before continuing.
+You are a coding agent building this from an empty folder. Build in the milestone order in section 11. After each milestone, run the tests and report what works. Ask before committing or pushing.
 
 ## 1. Context and goal
 Solo entry for the Sarvam Year-End Hackathon, Beta Testers track. Submission closes at midnight IST at the end of 29 Dec 2026.
@@ -17,7 +17,7 @@ Start with Tamil. Target ten Indian languages in Milestone 3B (§17). Open each 
 - Python 3.11+, FastAPI, Uvicorn
 - Plain HTML, CSS and JavaScript (no build step), mobile first
 - Supabase: Postgres plus a private storage bucket for audio
-- Deploy only the standalone voter service from `voter/` on Vercel. Use PostgreSQL for durable sessions, assignments and limits, and private Supabase Storage with signed audio access for recordings and stitched WAVs.
+- Deploy the voter and internal native-review services together. Keep the owner studio local. Use PostgreSQL for durable sessions, assignments and limits, and private Supabase Storage with signed audio access for recordings and stitched WAVs.
 - Python `wave` module for stitching
 - `pytest`
 

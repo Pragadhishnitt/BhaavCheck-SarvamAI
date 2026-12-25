@@ -13,6 +13,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import admin, lab, studio
 
+if os.getenv("VERCEL") == "1":
+    raise RuntimeError("The local owner studio cannot run on Vercel.")
+
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
@@ -75,6 +78,8 @@ def reveal():
 
 
 @app.get("/")
+@app.get("/scene/{sid}")
+@app.get("/results")
 @app.get("/admin")
 def studio_home():
     return FileResponse(STATIC / "studio.html")

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "voter": {
+      "root": "voter",
+      "framework": "fastapi",
+      "bindings": [
+        { "type": "service", "service": "review", "format": "url", "env": "REVIEW_URL" }
+      ]
+    },
+    "review": { "root": "review", "framework": "fastapi" }
+  },
+  "rewrites": [
+    { "source": "/(.*)", "destination": { "service": "voter" } }
+  ]
+}

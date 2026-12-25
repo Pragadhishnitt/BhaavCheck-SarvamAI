@@ -26,6 +26,21 @@ LANGUAGES = {
         "range": ("\u0b80", "\u0bff"),
     }
 }
+for code, start in {
+    "hi": 0x900,
+    "mr": 0x900,
+    "bn": 0x980,
+    "pa": 0xA00,
+    "gu": 0xA80,
+    "od": 0xB00,
+    "te": 0xC00,
+    "kn": 0xC80,
+    "ml": 0xD00,
+}.items():
+    LANGUAGES[code + "-IN"] = {
+        "range": (chr(start), chr(start + 127)),
+        "voice": os.getenv("VOICE_" + code.upper(), ""),
+    }
 EMOTIONS = ("happy", "sad", "angry", "fear", "neutral")
 MODEL = os.getenv("TTS_MODEL", "")
 PUBLIC_MODEL = "Sarvam's latest TTS model"
@@ -33,7 +48,13 @@ PUBLIC_MODEL = "Sarvam's latest TTS model"
 
 def prompt(sentence, emotion, language="ta-IN"):
     sentence = unicodedata.normalize("NFC", sentence.strip())
+    if language not in LANGUAGES:
+        raise ValueError("Unknown language.")
     lo, hi = LANGUAGES[language]["range"]
+    if any(
+        c.isalpha() and not lo <= c <= hi and 0x900 <= ord(c) < 0xE00 for c in sentence
+    ):
+        raise ValueError("Check the script of each word.")
     if not any(lo <= c <= hi and c.isalpha() for c in sentence):
         raise ValueError("Provide a reviewed sentence in the target script.")
     if any(c in sentence for c in "<>[]\r\n") or emotion not in EMOTIONS:

@@ -137,3 +137,29 @@ h3{font-size:18px}
 footer{gap:3px}
 #login{margin:5vh auto;padding:20px}
 }
+.trace{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0 14px;overflow-wrap:anywhere}
+.trace code{font:12px/1.5 ui-monospace,monospace;color:#424259;user-select:all}
+.trace button{padding:4px 7px;font-size:13px}
+.longMark{border-radius:8px;color:#8f360c;background:#ffead7;font-size:12px;padding:2px 7px;font-weight:650}
+nav{overflow-x:auto;padding-left:12px;gap:3px}
+nav button{white-space:nowrap}
+.metrics{margin-top:20px}
+.metrics h2{font:36px Georgia,serif;margin-top:6px}
+.reportBlock{margin:16px 0}
+.scrollTable{overflow:auto;max-height:450px;margin-top:14px}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;text-align:left;font-variant-numeric:tabular-nums}
+td,th{padding:10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{position:sticky;top:0;background:#f5f3ee;color:#525167}
+.caution,a{color:#a64217}
+@media(max-width:760px){.metrics{display:flex;gap:5px}.metrics>div{flex:1;padding:10px}.metrics h2{font-size:24px}nav{justify-content:start}}
+.stack{display:grid;gap:13px;margin-block:14px;min-width:0}
+.stack>*{min-width:0}
+.stack button{justify-self:start}
+.compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:16px}
+.compare textarea{min-height:130px;margin-top:8px}
+.checklist{max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:12px}
+.checklist label{display:flex;align-items:baseline;gap:10px;padding:10px 0;border-top:1px solid var(--line);font-weight:450}
+.checklist input{flex-shrink:0}
+.tools{flex-wrap:wrap}
+#deskTabs{margin-bottom:14px}
+@media(max-width:980px){.top{height:auto;flex-wrap:wrap;padding-block:12px}nav{order:3;width:100%}}

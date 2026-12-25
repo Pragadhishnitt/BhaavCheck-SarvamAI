@@ -76,7 +76,9 @@ async function loadAudio(data) {
   player.src = audioURL;
   player.load();
   try {
+    const currentURL=audioURL;
     const decoded = await new OfflineAudioContext(1,1,24000).decodeAudioData(await blob.arrayBuffer());
+    if(currentURL!==audioURL)return;
     const pcm = decoded.getChannelData(0);
     const width = Math.ceil(pcm.length / 60);
     peaks = Array.from({length:60}, (_,i) => {
@@ -129,6 +131,10 @@ async function show(data) {
   if (data.stage === 'failed') return message('Thanks for trying.', 'The meaning didn’t match the recording. Your session won’t be included in the study.');
   if (data.stage === 'join') {
     join.hidden = false;
+    if (typeof lexicon !== 'undefined' && lexicon[lang]) {
+      $('#nativePrompt').lang = lang === 'od' ? 'or' : lang;
+      $('#nativePrompt').textContent = lexicon[lang][0];
+    }
     $('#size').textContent = data.total;
     verify(data.site);
     return;
@@ -150,6 +156,12 @@ async function show(data) {
     const label = document.createElement('label'), input = document.createElement('input');
     Object.assign(input,{type:'radio',name:'answer',required:true,value:check ? i : ['happy','sad','angry','fear','neutral','unsure'][i]});
     label.append(input, text);
+    if (!check && typeof lexicon !== 'undefined' && lexicon[lang]) {
+      const translation=document.createElement('small');
+      translation.lang=lang==='od'?'or':lang;
+      translation.textContent=lexicon[lang][i+1];
+      label.append(translation);
+    }
     options.append(label);
   });
   $('#flags').hidden = check;
@@ -161,7 +173,18 @@ async function show(data) {
   peaks = [];
   draw();
   try { await loadAudio(data); }
-  catch { warn('Audio unavailable. Refresh to resume this step.'); }
+  catch {
+    warn('Audio unavailable. Retry this step without losing earlier answers.');
+    const retry=document.createElement('button');
+    retry.type='button';
+    retry.textContent='Retry audio';
+    retry.onclick=async()=>{
+      retry.disabled=true;
+      try { await show(await request('/api/state')); }
+      catch { retry.disabled=false; }
+    };
+    notice.append(retry);
+  }
 }
 
 async function submit(body) {
@@ -174,7 +197,7 @@ async function submit(body) {
     if (!error.status || error.status === 409 || error.status >= 500) {
       try {
         const current = await request('/api/state');
-        if (step !== current.step) return await show(current);
+        if (step !== current.step || current.stage!==state.stage) return await show(current);
       } catch { /* Keep selections so the listener can retry. */ }
     }
     warn(error.status ? error.message : 'Connection lost. Retry or refresh to resume.');

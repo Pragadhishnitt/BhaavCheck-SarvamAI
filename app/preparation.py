@@ -1,0 +1,483 @@
+"""Private studio operations for translation, text checks and native review."""
+
+import base64
+import hashlib
+import json
+import os
+import secrets
+import unicodedata
+import time
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from app import lab, store, studio
+from voter.ballot import LANGUAGES, Study
+
+router = APIRouter()
+
+
+def require(ok, message="Check the selected language or item."):
+    if not ok:
+        raise HTTPException(422, message)
+
+
+def one(sql, *args):
+    rows = store.rows(sql, *args)
+    if not rows:
+        raise HTTPException(404, "Item unavailable.")
+    return rows[0]
+
+
+def call(product, target, invoke):
+    require(studio.enabled(product), "Enable this product in the local studio first.")
+    start = time.monotonic()
+    result = None
+    try:
+        result = invoke(
+            lab.SarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"], timeout=90)
+        )
+        return result
+    except Exception:
+        raise HTTPException(
+            502, "Provider request failed. Check access and credits before retrying."
+        ) from None
+    finally:
+        rid = getattr(result, "request_id", None) or getattr(result, "id", None)
+        store.write(
+            "insert into product_requests values(?,?,?,?,?,?,?)",
+            uuid4().hex,
+            product,
+            target,
+            studio.clean(str(rid)) if rid else None,
+            studio.now(),
+            round((time.monotonic() - start) * 1000),
+            result is not None,
+        )
+
+
+def translate(text, source, target, key):
+    r = call(
+        "MAYURA",
+        key,
+        lambda client: client.text.translate(
+            input=text,
+            source_language_code=source,
+            target_language_code=target,
+            model="mayura:v1",
+            request_options={"max_retries": 0},
+        ),
+    )
+    require(r.translated_text.strip(), "Empty translation. Retry only this step.")
+    return studio.clean(r.translated_text.strip())
+
+
+class Source(BaseModel):
+    original: str = Field(min_length=1, max_length=500)
+    language: Literal["ta-IN", "en-IN"]
+    confirm_calls: int = 0
+
+
+@router.post("/sources")
+def source(data: Source):
+    key = uuid4().hex
+    require(data.original.strip() and not any(c in data.original for c in "<>\n\r"))
+    require(
+        data.confirm_calls == int(data.language == "ta-IN"),
+        "Confirm the English reference call.",
+    )
+    reference = data.original
+    if data.language == "ta-IN":
+        require(any("\u0b80" <= x <= "\u0bff" for x in data.original))
+        reference = translate(data.original, "ta-IN", "en-IN", key)
+    store.write(
+        """insert into study_sources(id,original,language,reference_text,confirmed,created_at)
+        values(?,?,?,?,?,?)""",
+        key,
+        data.original,
+        data.language,
+        reference,
+        data.language == "en-IN",
+        studio.now(),
+    )
+    return {"id": key}
+
+
+class Change(BaseModel):
+    value: str = Field(min_length=1, max_length=1200)
+    revision: int
+    confirmed: bool = False
+
+
+@router.put("/sources/{key}")
+def reference(key: str, data: Change):
+    require(data.value.strip() and data.confirmed)
+    with store.connection() as db:
+        row = store.execute(
+            db,
+            "select * from study_sources where id=? and revision=?",
+            key,
+            data.revision,
+        ).fetchone()
+        require(row, "Reload the current reference.")
+        changed = data.value != row["reference_text"]
+        require(
+            store.execute(
+                db,
+                """update study_sources set reference_text=?,confirmed=true,revision=revision+?
+            where id=? and revision=?""",
+                data.value,
+                int(changed),
+                key,
+                data.revision,
+            ).rowcount
+        )
+        if changed:
+            store.execute(
+                db,
+                """update study_drafts set revision=revision+1,english_reviewed=false,native_reviewed=false
+                where group_id=?""",
+                key,
+            )
+            store.execute(
+                db,
+                """insert into study_versions select id,revision,wording,?,back_translation
+                from study_drafts where group_id=?""",
+                data.value,
+                key,
+            )
+    return {}
+
+
+class Targets(BaseModel):
+    languages: list[str] = Field(min_length=1, max_length=10)
+    confirm_calls: int
+    revision: int
+
+
+def plan(group, langs):
+    require(
+        len(set(langs)) == len(langs)
+        and all(x in lab.LANGUAGES and x != group["language"] for x in langs)
+    )
+    existing = {
+        r["language"]: r
+        for r in store.rows("select * from study_drafts where group_id=?", group["id"])
+    }
+    return {
+        x: (0 if existing[x]["back_translation"] else 1) if x in existing else 2
+        for x in langs
+    }
+
+
+@router.post("/sources/{key}/translate")
+def drafts(key: str, data: Targets):
+    group = one("select * from study_sources where id=?", key)
+    require(
+        group["confirmed"] and group["revision"] == data.revision,
+        "Review the current reference first.",
+    )
+    counts = plan(group, data.languages)
+    require(
+        sum(counts.values()) == data.confirm_calls,
+        "Translation counts changed. Refresh before spending credits.",
+    )
+    failed = []
+    for lang, n in counts.items():
+        if not n:
+            continue
+        try:
+            if n == 2:
+                did = uuid4().hex
+                wording = unicodedata.normalize(
+                    "NFC", translate(group["reference_text"], "en-IN", lang, did)
+                )
+                require(not any(c in wording for c in "<>\r\n"))
+                with store.connection() as db:
+                    require(
+                        store.execute(
+                            db,
+                            """insert into study_drafts(id,group_id,language,wording,back_translation)
+                       select ?,id,?,?,''
+                       from study_sources where id=? and revision=? on conflict do nothing""",
+                            did,
+                            lang,
+                            wording,
+                            key,
+                            data.revision,
+                        ).rowcount
+                    )
+                    store.execute(
+                        db,
+                        "insert into study_versions values(?,1,?,?,'')",
+                        did,
+                        wording,
+                        group["reference_text"],
+                    )
+            row = one(
+                "select * from study_drafts where group_id=? and language=?", key, lang
+            )
+            if row["back_translation"]:
+                continue
+            back = translate(row["wording"], lang, "en-IN", row["id"])
+            with store.connection() as db:
+                require(
+                    store.execute(
+                        db,
+                        "update study_drafts set back_translation=? where id=? and revision=?",
+                        back,
+                        row["id"],
+                        row["revision"],
+                    ).rowcount
+                )
+                store.execute(
+                    db,
+                    "update study_versions set back_translation=? where draft_id=? and revision=?",
+                    back,
+                    row["id"],
+                    row["revision"],
+                )
+        except HTTPException:
+            failed.append(lang)
+    return {"failed": failed}
+
+
+@router.put("/drafts/{did}")
+def edit(did: str, data: Change):
+    data.value = unicodedata.normalize("NFC", data.value.strip())
+    row = one(
+        """select d.*,s.reference_text from study_drafts d join study_sources s on s.id=d.group_id
+        where d.id=? and d.revision=?""",
+        did,
+        data.revision,
+    )
+    require(data.value.strip() and not any(c in data.value for c in "<>\n\r"))
+    with store.connection() as db:
+        if data.value != row["wording"]:
+            require(
+                store.execute(
+                    db,
+                    """update study_drafts set wording=?,revision=revision+1,back_translation='',
+                english_reviewed=false,native_reviewed=false where id=? and revision=?""",
+                    data.value,
+                    did,
+                    data.revision,
+                ).rowcount
+            )
+            store.execute(
+                db,
+                "insert into study_versions values(?,?,?,?,'')",
+                did,
+                data.revision + 1,
+                data.value,
+                row["reference_text"],
+            )
+        else:
+            require(
+                row["back_translation"] and data.confirmed,
+                "Review the current English back-translation first.",
+            )
+            require(
+                store.execute(
+                    db,
+                    "update study_drafts set english_reviewed=true where id=? and revision=?",
+                    did,
+                    data.revision,
+                ).rowcount
+            )
+    return {}
+
+
+class Cue(BaseModel):
+    language: str
+    sentence: str = Field(min_length=1, max_length=500)
+    confirm_calls: Literal[1]
+
+
+@router.post("/cue")
+def cue(data: Cue):
+    require(data.language in lab.LANGUAGES)
+    try:
+        text = lab.prompt(data.sentence, "neutral", data.language)[0]
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    cached = store.rows(
+        "select * from text_cues where language=? and sentence=?", data.language, text
+    )
+    if cached:
+        return cached[0]
+    options = {x: x for x in lab.EMOTIONS}
+    options["neutral"] = "No clear emotion in the wording alone"
+    answer = call(
+        "PRISM",
+        data.language,
+        lambda client: client.decisions.create(
+            model="sarvam-prism",
+            state=text,
+            questions={
+                "cue": {
+                    "type": "choice",
+                    "instructions": "Which emotion do the words alone suggest?",
+                    "criteria": options,
+                }
+            },
+            request_options={"max_retries": 0},
+        ),
+    ).answers["cue"]
+    require(answer.choice in options and set(answer.probabilities) == set(options))
+    store.write(
+        "insert into text_cues values(?,?,?,?) on conflict do nothing",
+        data.language,
+        text,
+        answer.choice,
+        json.dumps(answer.probabilities),
+    )
+    return one(
+        "select * from text_cues where language=? and sentence=?", data.language, text
+    )
+
+
+class Invite(BaseModel):
+    language: str
+    kind: Literal["draft", "clip"]
+    ids: list[str] = Field(min_length=1, max_length=100)
+
+
+@router.post("/invitations")
+def invite(data: Invite):
+    require(
+        store.REMOTE
+        and data.language in lab.LANGUAGES
+        and len(data.ids) == len(set(data.ids))
+    )
+    token = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with store.connection() as db:
+        store.execute(
+            db,
+            "insert into review_invites values(?,?,?,false,?)",
+            digest,
+            data.language,
+            time.time() + 86400,
+            studio.now(),
+        )
+        for target in data.ids:
+            sql = (
+                "select revision from study_drafts where id=? and language=? and english_reviewed"
+                if data.kind == "draft"
+                else """select 1 as revision from clips c join experiments e on e.id=c.experiment_id
+                   where c.id=? and e.language=? and c.active and c.status='ready' and not e.is_mock and e.source='studio'"""
+            )
+            row = store.execute(db, sql, target, data.language).fetchone()
+            require(
+                row,
+                "Review the English translation or check recording readiness first.",
+            )
+            store.execute(
+                db,
+                "insert into review_items(invite,kind,target,revision) values(?,?,?,?)",
+                digest,
+                data.kind,
+                target,
+                row["revision"],
+            )
+    return {
+        "link": "https://"
+        + (os.getenv("VOTER_HOST") or "bhaavcheck-voting.vercel.app")
+        + "/review#invite="
+        + token
+    }
+
+
+@router.post("/invitations/{digest}/revoke")
+def revoke(digest: str):
+    store.write("update review_invites set revoked=true where digest=?", digest)
+    return {}
+
+
+@router.get("/preparation")
+def preparation():
+    return json.loads(
+        studio.clean(
+            json.dumps(
+                dict(
+                    sources=store.rows(
+                        "select * from study_sources order by created_at desc"
+                    ),
+                    drafts=store.rows("select * from study_drafts order by language"),
+                    invites=store.rows(
+                        "select * from review_invites order by created_at desc"
+                    ),
+                    items=store.rows(
+                        "select * from review_items order by decided_at desc"
+                    ),
+                    releases=store.rows(
+                        "select language,updated_at from study_releases"
+                    ),
+                    enabled=[
+                        k for k in ("MAYURA", "PRISM", "CHAT") if studio.enabled(k)
+                    ],
+                ),
+                ensure_ascii=False,
+            )
+        )
+    )
+
+
+class Manifest(BaseModel):
+    language: str
+    choices: list[str]
+    answer: int
+    ids: list[str]
+    recording: str = Field(max_length=5400000)
+    human_reviewed: bool
+    scene: str | None = None
+
+
+@router.post("/release")
+def prepare(data: Manifest):
+    require(store.REMOTE and data.language in LANGUAGES and data.human_reviewed)
+    key = uuid4().hex
+    try:
+        study = Study(
+            clips=data.ids,
+            choices=data.choices,
+            answer=data.answer,
+            recording=key,
+            human_reviewed=True,
+            scene=data.scene,
+            language=data.language,
+        )
+        raw = base64.b64decode(data.recording, validate=True)
+        require(len(raw) <= 4000000 and 0 < lab.inspect_audio(raw) <= 30)
+    except Exception:
+        raise HTTPException(
+            422, "Check the PCM WAV, answers and selection of up to 100 clips."
+        )
+    require(
+        len(set(study.clips)) == len(study.clips)
+        and len({v.casefold() for v in study.choices}) == 4
+    )
+    from voter.main import candidates
+
+    with store.connection() as db:
+        rows = candidates(
+            lambda sql, *args: store.execute(db, sql, *args), study, "", ""
+        )
+        require(
+            len(rows) == len(data.ids)
+            and len(rows) >= study.size
+            and (study.scene or len({r["intended_emotion"] for r in rows}) >= 2),
+            "Select approved, active clips for this study, with at least two emotions.",
+        )
+    store.put(key, raw)
+    store.write(
+        """insert into study_releases values(?,?,?) on conflict(language)
+       do update set manifest=excluded.manifest,updated_at=excluded.updated_at""",
+        data.language,
+        study.model_dump_json(),
+        studio.now(),
+    )
+    return {"count": len(rows)}

@@ -1,4 +1,4 @@
-# Deploy from voter/ only. Keep the loopback studio out of root CLI uploads.
+# Build from the repo root. Deploy only the voter and review services.
 app/
 scripts/
 tests/
@@ -8,3 +8,10 @@ experiments/
 .venv/
 sentence.txt
 *.md
+
+**/__pycache__/
+**/.env*
+*.wav
+voter/preflight.py
+
+**/.venv/

@@ -1,0 +1,230 @@
+"""Owner-only reports. No respondent identifiers, profile text or owner notes in exports."""
+
+import csv
+import io
+import json
+import re
+from collections import Counter, defaultdict
+from statistics import mean
+from typing import Literal
+from fastapi import APIRouter, HTTPException, Response
+from app import lab, store, studio
+from html import escape
+
+router = APIRouter()
+LABELS = (*lab.EMOTIONS, "unsure")
+NATIVE = dict(
+    ta="tamil தமிழ்",
+    hi="hindi हिन्दी हिंदी",
+    te="telugu తెలుగు",
+    ml="malayalam മലയാളം",
+    kn="kannada ಕನ್ನಡ",
+    bn="bengali bangla বাংলা",
+    mr="marathi मराठी",
+    gu="gujarati ગુજરાતી",
+    pa="punjabi ਪੰਜਾਬੀ",
+    od="odia oriya ଓଡ଼ିଆ",
+)
+
+
+def sentences(text):
+    return max(1, len([s for s in re.split(r"[.!?।॥…]+", text) if s.strip()]))
+
+
+def score(votes):
+    n = len(votes)
+    correct = sum(v["heard_emotion"] == v["intended_emotion"] for v in votes)
+    counts = Counter(v["heard_emotion"] for v in votes)
+    return dict(
+        listeners=len({v["listener_id"] for v in votes}),
+        votes=n,
+        recognition=round(100 * correct / n, 1) if n else None,
+        caution="too few to conclude" if n < 10 else "",
+        robotic=sum(bool(v["flag_robotic"]) for v in votes),
+        wrong_word=sum(bool(v["flag_wrong_word"]) for v in votes),
+        **{k: counts[k] for k in LABELS},
+    )
+
+
+def eligible(scene=None):
+    # Only completed, cleared public cohorts. Scene clips are never part of a study.
+    return store.rows(
+        """select v.*,l.first_language,l.device,l.voice_professional,l.study_language,
+        c.intended_emotion,e.language,e.voice,e.sentence,d.pair_group,d.sentence_count
+        from votes v join listeners l on l.id=v.listener_id join clips c on c.id=v.clip_id
+        join experiments e on e.id=c.experiment_id
+        left join experiment_details d on d.experiment_id=e.id
+        where l.completed_at is not null and l.passed_check and l.quality_status='cleared'
+        and substr(l.cohort,1,?)=? and l.study_language || '-IN'=e.language
+        and coalesce(d.scene_id,'')=? and not e.is_mock and e.source='studio'
+        and c.active and c.status='ready'""",
+        13,
+        "public-scene-" if scene else "public-study-",
+        scene or "",
+    )
+
+
+def summarize(rows, key):
+    groups = defaultdict(list)
+    for v in rows:
+        groups[key(v)].append(v)
+    return [{"group": k, **score(group)} for k, group in sorted(groups.items())]
+
+
+def report(language="all", audience="all"):
+    votes = eligible()
+
+    def keep(v):
+        lang = v["study_language"]
+        first = v["first_language"].strip().casefold()
+        native = first in [lang, lang + "-in", *NATIVE.get(lang, "").split()]
+        return (language == "all" or lang == language) and {
+            "all": True,
+            "native": native,
+            "other": not native,
+            "professional": v["voice_professional"],
+        }[audience]
+
+    votes = [v for v in votes if keep(v)]
+    by_clip = defaultdict(list)
+    for v in votes:
+        by_clip[v["clip_id"]].append(v)
+    clips = store.rows(
+        """select c.id,c.request_id,c.status,c.latency_ms,c.duration,c.take_no,
+        c.intended_emotion,c.error,c.warnings,c.missing_words_flag,c.stt_error,
+        e.language,e.voice,e.id as experiment,e.sentence,t.prediction,t.probabilities,d.pair_group
+        from clips c join experiments e on e.id=c.experiment_id
+        left join experiment_details d on d.experiment_id=e.id
+        left join text_cues t on t.language=e.language and t.sentence=e.sentence
+        where not e.is_mock and e.source='studio' and d.scene_id is null
+        order by e.created_at desc,c.intended_emotion,c.take_no"""
+    )
+    takes = []
+    for c in clips:
+        if language != "all" and c["language"] != language + "-IN":
+            continue
+        cid = c.pop("id")
+        c["sentence_count"] = sentences(c["sentence"])
+        takes.append({**c, **score(by_clip[cid])})
+    delays = [c["latency_ms"] for c in takes if c["latency_ms"] is not None]
+    quality = store.rows(
+        """select study_language,quality_status,reason,count(*) as sessions
+        from listeners where substr(cohort,1,13)='public-study-' group by study_language,quality_status,reason"""
+    )
+    held = store.rows("""select id,study_language,early_attempts,reason from listeners
+        where quality_status='review' and completed_at is not null and passed_check""")
+    # Surface only supported comparisons, with counts beside the estimate.
+    evidence = []
+    for take in takes:
+        if take["votes"] < 10:
+            continue
+        alternatives = [k for k in LABELS if k != take["intended_emotion"]]
+        other = max(alternatives, key=take.get)
+        if take[other] or take["robotic"] or take["wrong_word"]:
+            evidence.append(
+                dict(take, alternative=other if take[other] else "—", heard=take[other])
+            )
+    evidence.sort(key=lambda r: (r["recognition"], -r["votes"]))
+    result = dict(
+        evidence=evidence[:10],
+        total=score(votes),
+        confusion=summarize(votes, lambda v: v["intended_emotion"]),
+        voices=summarize(votes, lambda v: v["language"] + " · " + v["voice"]),
+        devices=summarize(votes, lambda v: v["device"]),
+        fading=summarize(
+            [
+                v
+                for v in votes
+                if v["pair_group"] and v["sentence_count"] in (1, 2, 4, 6)
+            ],
+            lambda v: f"{v['pair_group']} · {v['language']} · {v['voice']} · {v['intended_emotion']} · {v['sentence_count']} sentences",
+        ),
+        takes=takes,
+        quality=[q for q in quality if language in ("all", q["study_language"])],
+        held=held,
+        generation=dict(
+            total=len(takes),
+            errors=sum(c["status"] == "failed" for c in takes),
+            warnings=sum(bool(json.loads(c["warnings"] or "[]")) for c in takes),
+            missing=sum(bool(c["missing_words_flag"]) for c in takes),
+            latency=round(mean(delays)) if delays else None,
+        ),
+    )
+    return json.loads(studio.clean(json.dumps(result, ensure_ascii=False)))
+
+
+@router.post("/quality/{sid}")
+def decide(sid: str, decision: Literal["cleared", "excluded"]):
+    if not store.write(
+        """update listeners set quality_status=?,reason=? where id=? and
+        quality_status='review' and passed_check and completed_at is not null""",
+        decision,
+        "manual_" + decision + "_after_timing_review",
+        sid,
+    ):
+        raise HTTPException(409, "Session is no longer held.")
+    return {}
+
+
+@router.get("/results")
+def results(
+    language: str = "all",
+    audience: Literal["all", "professional", "native", "other"] = "all",
+    download: Literal["csv", "md", ""] = "",
+):
+    if language != "all" and language not in NATIVE:
+        raise HTTPException(422, "Unknown language.")
+    r = report(language, audience)
+    if not download:
+        return r
+    buf = io.StringIO()
+    if download == "csv":
+        writer = csv.writer(buf)
+
+        def safe(x):
+            return (
+                "'" + x
+                if isinstance(x, str) and x.lstrip().startswith(("=", "+", "-", "@"))
+                else x
+            )
+
+        if r["takes"]:
+            writer.writerow(r["takes"][0])
+        for row in r["takes"]:
+            writer.writerow([safe(x) for x in row.values()])
+    else:
+        buf.write(
+            f"# BhaavCheck · {language} · {audience}\n\nSelf-selected listeners. Identity and attention are unverified. Only cleared, completed public studies are included. Uncertain responses count in the denominator. Under 10 votes is too few to conclude.\n"
+        )
+        for key, rows in [
+            ("Overall", [r["total"]]),
+            ("Review candidates", r["evidence"]),
+            ("Confusion", r["confusion"]),
+            ("Voices", r["voices"]),
+            ("Matched lengths", r["fading"]),
+            ("Takes", r["takes"]),
+        ]:
+            buf.write("\n## " + key + "\n")
+            for row in rows:
+                rate = (
+                    "—" if row["recognition"] is None else str(row["recognition"]) + "%"
+                )
+                name = escape(row.get("group") or row.get("request_id") or key).replace(
+                    "\n", " "
+                )
+                if "take_no" in row:
+                    name += f" · {row['language']} · take {row['take_no']} · {row['latency_ms']} ms · {row['status']}"
+                buf.write(
+                    f"\n- {name} · {row.get('intended_emotion','')} · {rate} · {row['listeners']} listeners · {row['votes']} votes · {row['caution']} · "
+                    + ", ".join(
+                        f"{k} {row[k]}" for k in (*LABELS, "robotic", "wrong_word")
+                    )
+                    + "\n"
+                )
+    return Response(
+        buf.getvalue(),
+        media_type="text/csv" if download == "csv" else "text/markdown",
+        headers={
+            "Content-Disposition": f'attachment; filename="bhaavcheck.{download}"'
+        },
+    )

@@ -7,11 +7,13 @@
 <title>BhaavCheck · Voice studio</title>
 <link rel="stylesheet" href="/static/studio.css">
 <script defer src="/static/studio.js"></script>
+<script defer src="/static/desk.js"></script>
+<script defer src="/static/scenes.js"></script>
 </head>
 <body>
 <header><div class="wrap top">
 <a href="/admin" class="brand"><img src="/static/icon.svg" width="35" height="35" alt="">BhaavCheck</a>
-<nav hidden><button data-tab="library">Library</button><button data-tab="queue">Review <span id="count"></span></button><button data-tab="new">Create</button></nav>
+<nav hidden><button data-tab="library">Library</button><button data-tab="queue">Review <span id="count"></span></button><button data-tab="new">Create</button><button data-tab="results">Results</button><button data-tab="languages">Languages</button><button data-tab="scenes">Scenes</button></nav>
 <button id="logout" hidden>Sign out ↗</button>
 </div></header>
 <main class="wrap">
@@ -28,8 +30,8 @@
 <button class="primary" data-tab="new">＋ New experiment</button></div>
 <div class="split">
 <aside id="libraryList"><div class="between"><h2>Experiments</h2><button id="refresh" title="Refresh library" aria-label="Refresh library">↻</button></div>
-<input type="search" id="search" aria-label="Search experiments" placeholder="Search sentences or voices">
-<div class="filters"><select id="emotion" aria-label="Emotion"></select><select id="state" aria-label="Status"><option value="">All takes</option><option>Flagged</option><option>Pending</option><option>Reviewed</option><option>Inactive</option><option>Failed</option><option>Queued</option></select></div>
+<input type="search" id="search" aria-label="Search experiments" placeholder="Sentence, voice or request ID">
+<div class="filters"><select id="emotion" aria-label="Emotion"></select><select id="state" aria-label="Status"><option value="">All takes</option><option>Long</option><option>Flagged</option><option>Pending</option><option>Reviewed</option><option>Inactive</option><option>Failed</option><option>Queued</option></select></div>
 <div id="batches"></div>
 </aside>
 <div id="experiment" class="panel" aria-live="polite"></div>
@@ -41,12 +43,15 @@
 <div class="panel">
 <div class="between"><label for="sentence">Study sentence</label><small id="length"></small></div>
 <textarea id="sentence" required rows="3" lang="ta" placeholder="தமிழில் ஒரு வாக்கியத்தை எழுதுங்கள்…"></textarea>
-<div class="between"><small>Tamil script · one line</small><button type="button" id="sample" class="link">Use sample ↗</button></div>
+<div class="between"><small>Use the selected script · one line</small><button type="button" id="sample" class="link">Use sample ↗</button></div>
 <div class="fields">
 <label>Language<select id="language"><option value="ta-IN">Tamil · தமிழ்</option></select></label>
 <label>Voice<select id="voice"></select></label>
 <label>Takes per emotion<select id="takes"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
 </div>
+<details><summary>Study controls</summary><label>Matched passage group (optional)<input id="pair" maxlength="64" placeholder="Same label for 1, 2, 4 and 6 sentences"></label>
+<button type="button" id="prism" class="link">Check wording with Prism</button><p id="cue"></p></details>
+<p id="draftStatus"></p>
 <div class="between"><b>Emotions</b><button type="button" id="all" class="link">Select all</button></div>
 <div id="emotions" class="choices"></div>
 <p>Neutral leaves out the emotion tag.</p>
@@ -65,6 +70,58 @@
 <div class="intro"><div><h1>Review <em>takes</em></h1><p>Listen for pronunciation, unexpected sounds and delivery.</p></div><select id="scope" aria-label="Review experiment"></select></div>
 <div id="reviewItem"></div>
 </section>
+<section id="languages" hidden>
+<div class="intro"><div><h1>Language <em>desk</em></h1><p>Keep each language private until its own pilot passes.</p></div><button id="syncDesk">Refresh reviews</button></div>
+<div class="tools" id="deskTabs"><button data-panel="draftPanel" class="selected">Translate</button><button data-panel="invitePanel">Native review</button><button data-panel="launchPanel">Prepare pilot</button></div>
+<p id="products"></p>
+<div id="draftPanel">
+<div class="panel stack">
+<h2>Source and English reference</h2>
+<p>For direct native entry, use Create. Translation is optional.</p>
+<label>Source language<select id="sourceLang"><option value="en-IN">English</option><option value="ta-IN">Tamil</option></select></label>
+<textarea id="sourceText" rows="2" maxlength="500" placeholder="One untagged line"></textarea>
+<button class="primary" id="addSource">Save source</button>
+<label>Saved lines<select id="sources"></select></label><p id="original"></p>
+<div id="referenceBox" hidden><label>English reference<textarea rows="2" id="englishRef"></textarea></label>
+<button class="link" id="confirmRef">Approve reference</button>
+<div id="targets" class="choices"></div><p id="calls"></p><button class="primary" id="translate">Translate selected</button></div>
+</div><div id="draftList"></div></div>
+<div id="invitePanel" hidden class="stack">
+<div class="panel stack">
+<h2>Temporary reviewer access</h2>
+<p>Only share after permission is confirmed. Reviewers see the selected text or audio and requested emotion. Each link expires after 24 hours.</p>
+<div class="fields"><label>Language<select id="inviteLang"></select></label><label>Assignment<select id="inviteKind"><option value="draft">Review wording</option><option value="clip">Review audio</option></select></label></div>
+<div id="inviteItems" class="checklist"></div>
+<button class="primary" id="invite">Create private link</button><input readonly id="inviteLink" hidden aria-label="Private invitation link">
+</div><div id="inviteHistory"></div></div>
+<div id="launchPanel" class="panel stack" hidden>
+<h2>Prepare a private round</h2><p>Saving uploads the human check and replaces the language’s selection. It does not enable voting. Close any active round first. Select 12–100 reviewed study clips or up to 100 scene takes.</p>
+<div class="fields"><label>Language<select id="releaseLang"></select></label><label>Pool<select id="releasePool"></select></label></div>
+<div id="releaseItems" class="checklist"></div>
+<label>Human check · PCM WAV up to 30 seconds and 4 MB<input type="file" accept=".wav" id="human"></label>
+<div id="meanings" class="stack"></div>
+<label>Correct meaning<select id="answer"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+<label><input type="checkbox" id="humanOK"> A fluent speaker checked the human recording, instructions and answers. This sentence is separate from the study.</label>
+<button class="primary" id="release">Save private selection</button><p id="savedRelease"></p>
+</div></section>
+<section id="scenes" hidden>
+<div class="intro"><div><h1>Scene <em>studio</em></h1><p>Assign voices, compare takes and stitch the winning lines. Scene responses stay out of study results.</p></div></div>
+<details class="panel" id="scriptBox"><summary>New scene</summary>
+<div class="stack">
+<div class="fields"><label>Title<input id="sceneName" maxlength="100"></label><label>Language<select id="sceneLang"></select></label><label>Takes per line<select id="sceneTakes"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label></div>
+<textarea id="scriptText" maxlength="4000" rows="5" placeholder="Paste one spoken line per row, without labels or tags"></textarea>
+<div class="tools"><button id="manual">Edit lines</button><button class="link" id="suggest">Suggest speakers &amp; emotions · 105B</button></div>
+<div id="scriptLines"></div><button id="sceneCreate" class="primary" disabled>Review &amp; generate</button>
+</div></details>
+<div class="stack"><label>Saved scenes<select id="sceneList"></select></label></div>
+<div id="sceneLines"></div></section>
+<section id="results" hidden>
+<div class="intro"><div><h1>Study <em>findings</em></h1><p>Cleared, completed public sessions only. Uncertain answers count toward the total.</p></div>
+<div class="tools"><button id="reloadResults">Refresh</button><a id="csv">CSV ↓</a><a id="md">Findings ↓</a></div></div>
+<div class="fields"><label>Study language<select id="studyLanguage"><option value="all">All languages</option></select></label>
+<label>Listener group<select id="audience"><option value="all">All listeners</option><option value="native">First language matches</option><option value="other">Other first languages</option><option value="professional">Voice professionals</option></select></label></div>
+<p>Professional experience overlaps with first language. Participation is voluntary. Identity and attention cannot be verified.</p>
+<div id="report"></div></section>
 <footer><span id="storage"></span><span>AI voices · Sarvam's latest TTS model</span></footer>
 </div>
 </main>
