@@ -462,23 +462,32 @@ class Manifest(BaseModel, extra="forbid"):
 def prepare_checks(data):
     if data.reuse_checks:
         require(data.checks is None)
-        saved = one("select manifest from study_releases where language=?", data.language)
+        saved = one(
+            "select manifest from study_releases where language=?", data.language
+        )
         previous = Study.model_validate_json(saved["manifest"])
         require(previous.language == data.language and previous.human_reviewed)
         return previous.checks, []
-    require(data.checks and 4 <= len(data.checks) <= 8, "Provide four to eight human checks.")
+    require(
+        data.checks and 4 <= len(data.checks) <= 8,
+        "Provide four to eight human checks.",
+    )
     checks, uploads, seen = [], [], set()
     for item in data.checks:
         raw = base64.b64decode(item.recording, validate=True)
-        require(len(raw) <= 4_000_000 and 0 < lab.inspect_audio(raw) <= 30,
-                "Each question needs a PCM WAV up to 30 seconds and 4 MB.")
+        require(
+            len(raw) <= 4_000_000 and 0 < lab.inspect_audio(raw) <= 30,
+            "Each question needs a PCM WAV up to 30 seconds and 4 MB.",
+        )
         with wave.open(io.BytesIO(raw)) as wav:
             digest = hashlib.sha256(wav.readframes(wav.getnframes())).digest()
         require(digest not in seen, "Use a different recording for each question.")
         seen.add(digest)
         key = uuid4().hex
-        checks.append(ListeningCheck(**item.model_dump(exclude={"recording"}), recording=key))
-        uploads.append((key,raw))
+        checks.append(
+            ListeningCheck(**item.model_dump(exclude={"recording"}), recording=key)
+        )
+        uploads.append((key, raw))
     return checks, uploads
 
 
@@ -497,7 +506,8 @@ def prepare(data: Manifest):
         )
     except (EOFError, ValueError, wave.Error):
         raise HTTPException(
-            422, "Check the PCM WAVs, questions, answers and selection of up to 100 clips."
+            422,
+            "Check the PCM WAVs, questions, answers and selection of up to 100 clips.",
         ) from None
     require(
         len(study.clips) >= study.size,

@@ -230,7 +230,9 @@ def limit(request, sid, action, lang=None):
                 failure_bucket(network, lang, now),
             ).fetchone()
             if recent and recent["hits"] >= 6:
-                raise HTTPException(429, "Please wait five minutes before joining again.")
+                raise HTTPException(
+                    429, "Please wait five minutes before joining again."
+                )
         for scope, maximum in [(network, shared), (sid, cap)]:
             key = fingerprint(f"{action}/{scope}/{int(now // 300)}")
             hits = run(

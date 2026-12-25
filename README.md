@@ -7,7 +7,7 @@
 ## How the study works
 
 1. A fluent reviewer checks the wording and pronunciation. Weak emotion is valuable evidence and can be noted separately.
-2. The listener completes a human-recorded comprehension check, then hears 12 or 15 distinct AI recordings, as chosen by the study owner. Shorter scene rounds use the available takes. Listeners can replay, select an emotion or choose “Can’t tell”, and flag a robotic sound or a wrong word.
+2. The listener answers two shuffled questions about separate human recordings, then hears 12 or 15 distinct AI recordings, as chosen by the study owner. Shorter scene rounds use the available takes. Listeners can replay, select an emotion or choose “Can’t tell”, and flag a robotic sound or a wrong word.
 3. Recognition is the share of eligible votes matching the requested emotion. Uncertain responses stay in the denominator. The report includes counts, confusion patterns, differences between takes and examples for follow-up.
 4. The scene editor uses separate votes to select performances. It joins compatible recordings with a 300 ms pause between lines.
 

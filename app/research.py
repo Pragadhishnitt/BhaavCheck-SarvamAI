@@ -107,10 +107,9 @@ def report(language="all", audience="all"):
         c["sentence_count"] = sentences(c["sentence"])
         takes.append({**c, **score(by_clip[cid])})
     delays = [c["latency_ms"] for c in takes if c["latency_ms"] is not None]
-    quality = store.rows(
-        """select study_language,quality_status,reason,count(*) as sessions
-        from listeners where substr(cohort,1,13)='public-study-' group by study_language,quality_status,reason"""
-    )
+    quality = store.rows("""select study_language,quality_status,
+        case when quality_status<>'pending' then reason end as reason,count(*) as sessions
+        from listeners where substr(cohort,1,13)='public-study-' group by 1,2,3""")
     held = store.rows("""select id,study_language,early_attempts,reason from listeners
         where quality_status='review' and completed_at is not null and passed_check""")
     # Surface only supported comparisons, with counts beside the estimate.

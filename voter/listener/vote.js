@@ -128,7 +128,7 @@ async function show(data) {
   notice.hidden = join.hidden = round.hidden = $('#message').hidden = true;
   window.scrollTo(0,0);
   if (data.stage === 'done') return message('Thank you for listening.', 'Your answers are saved. They’ll help us study how people hear emotion in AI speech.');
-  if (data.stage === 'failed') return message('Thanks for trying.', 'The meaning didn’t match the recording. Your session won’t be included in the study.');
+  if (data.stage === 'failed') return message('Thanks for trying.', 'The listening check wasn’t passed. Your session won’t be included in the study.');
   if (data.stage === 'join') {
     join.hidden = false;
     if (typeof lexicon !== 'undefined' && lexicon[lang]) {
@@ -142,14 +142,14 @@ async function show(data) {
   const check = data.stage === 'check';
   round.reset();
   round.hidden = false;
-  $('#number').textContent = check ? 'Language check' : 'Clip ' + data.number + ' of ' + data.total;
+  $('#number').textContent = check ? 'Check ' + data.number + ' of ' + data.checks : 'Clip ' + data.number + ' of ' + data.total;
   $('progress').hidden = check;
   $('progress').max = data.total;
   $('progress').value = check ? 0 : data.number - 1;
-  $('#round h1').textContent = check ? 'Listen for meaning' : 'Listen to the voice';
-  $('#answers legend').textContent = check ? 'What did the speaker mean?' : 'What emotion do you hear?';
+  $('#round h1').textContent = check ? 'Listen and choose' : 'Listen to the voice';
+  $('#answers legend').textContent = check ? data.question : 'What emotion do you hear?';
   const options = $('#answers div');
-  options.className = check ? 'stack' : 'grid';
+  options.className = check && data.choices.some(text => text.length > 18) ? 'stack' : 'grid';
   options.replaceChildren();
   const labels = data.choices || ['Happy','Sad','Angry','Fear','Neutral','Can’t tell'];
   labels.forEach((text,i) => {
@@ -165,10 +165,12 @@ async function show(data) {
     options.append(label);
   });
   $('#flags').hidden = check;
+  play.ariaLabel = 'Play';
   $('#answers').disabled = $('#flags').disabled = play.disabled = next.disabled = true;
   next.textContent = check ? 'Continue →' : data.number === data.total ? 'Finish →' : 'Next clip →';
   $('#time').textContent = '';
   $('#hint').textContent = 'Loading audio…';
+  if (check) $('#answers legend').dir = 'auto';
   play.textContent = '▶';
   peaks = [];
   draw();

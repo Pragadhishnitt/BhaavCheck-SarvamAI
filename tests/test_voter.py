@@ -18,6 +18,23 @@ from voter import ballot as b
 HOST = "https://testserver"
 ROUNDS = [f"{i:032x}" for i in range(12)]
 CHECK = "f" * 32
+CHECKS = [
+    dict(
+        recording=f"{i + 500:032x}",
+        question=f"Question {i}",
+        choices=["a", "b", "c", "d"],
+        answer=i,
+    )
+    for i in range(4)
+]
+
+
+def check_choice(state, correct=True):
+    value = next(item for item in CHECKS if item["question"] == state["question"])
+    text = value["choices"][(value["answer"] + int(not correct)) % 4]
+    return state["choices"].index(text)
+
+
 PROFILE = dict(
     nickname="Listener",
     first_language="Tamil",
@@ -57,9 +74,7 @@ def study(monkeypatch, tmp_path, request):
         json.dumps(
             dict(
                 clips=ROUNDS,
-                recording=CHECK,
-                choices=["a", "b", "c", "d"],
-                answer=1,
+                checks=CHECKS,
                 human_reviewed=True,
             )
         ),
@@ -159,15 +174,93 @@ def start(client, token="once"):
 
 def passed(client, clock, correct=True):
     state = start(client).json()
-    assert set(state) == {"stage", "step", "audio", "total", "choices"}
-    assert client.get(state["audio"]).is_success
-    clock[0] += 2
-    return client.post(
-        "/api/check",
-        json=dict(
-            step=state["step"], choice=state["choices"].index("b" if correct else "a")
-        ),
-    ).json()
+    seen = set()
+    for number in (1, 2):
+        assert set(state) == {
+            "stage",
+            "step",
+            "audio",
+            "total",
+            "choices",
+            "question",
+            "number",
+            "checks",
+        }
+        assert state["number"] == number and state["checks"] == 2
+        assert state["question"] not in seen
+        seen.add(state["question"])
+        assert client.get(state["audio"]).is_success
+        clock[0] += 2
+        state = client.post(
+            "/api/check",
+            json=dict(
+                step=state["step"], choice=check_choice(state, correct or number == 2)
+            ),
+        ).json()
+    return state
+
+
+def test_language_checks_resume_replay_and_failure(study, monkeypatch):
+    client = browser()
+    first = start(client).json()
+    assert first["number"] == 1 and first["stage"] == "check"
+    heard = []
+    monkeypatch.setattr(b, "recording", lambda key: (heard.append(key) or b"audio", 2))
+    body = dict(step=first["step"], choice=check_choice(first))
+    assert client.post("/api/check", json=body).status_code == 425
+    assert client.get(first["audio"]).is_success
+    assert client.get(first["audio"]).is_success
+    assert heard[0] == heard[1]
+    study[0] += 2
+    with ThreadPoolExecutor(2) as workers:
+        results = list(
+            workers.map(lambda _: client.post("/api/check", json=body), range(2))
+        )
+    assert sorted(r.status_code for r in results) == [200, 409]
+    second = next(r.json() for r in results if r.is_success)
+    assert second["stage"] == "check" and second["number"] == 2
+    assert second["question"] != first["question"]
+    assert client.get(first["audio"]).status_code == 409
+    resumed = client.get("/api/state").json()
+    assert resumed["step"] == second["step"] and resumed["choices"] == second["choices"]
+    assert (
+        client.post(
+            "/api/vote", json=dict(step=second["step"], emotion="sad")
+        ).status_code
+        == 409
+    )
+    assert client.get(resumed["audio"]).is_success
+    assert heard[2] != heard[0]
+    study[0] += 2
+    assert client.post(
+        "/api/check", json=dict(step=second["step"], choice=check_choice(second, False))
+    ).json() == {"stage": "failed"}
+    assert client.get(second["audio"]).status_code == 409
+    with b.transaction() as run:
+        assert not run("select count(*) as n from votes").fetchone()["n"]
+
+
+def test_language_check_failure_burst_is_temporary(study, monkeypatch):
+    clock = [900.0]
+    monkeypatch.setattr(b, "time", lambda: clock[0])
+    ongoing = browser()
+    assert passed(ongoing, study)["stage"] == "vote"
+    for n in range(6):
+        client = browser()
+        state = start(client, f"join-{n}").json()
+        for number in (1, 2):
+            assert state["stage"] == "check" and state["number"] == number
+            assert client.get(state["audio"]).is_success
+            study[0] += 2
+            state = client.post(
+                "/api/check",
+                json=dict(step=state["step"], choice=check_choice(state, number == 2)),
+            ).json()
+        assert state == {"stage": "failed"}
+    assert start(browser(), "limited").status_code == 429
+    assert ongoing.get("/api/state").json()["stage"] == "vote"
+    clock[0] += 301
+    assert start(browser(), "after").json()["stage"] == "check"
 
 
 def test_routes_and_gates(study, monkeypatch):
@@ -501,23 +594,29 @@ def test_scene_pool_separation(study, monkeypatch):
     assert browser().get("/api/state").status_code == 403
 
 
-def test_round_size_gates_and_legacy_cohorts(study, monkeypatch):
+def test_round_size_and_check_bank_gates(study, monkeypatch):
     from app.preparation import Manifest
     from pydantic import ValidationError
 
     raw = json.loads(os.environ["TA_STUDY"])
     legacy = b.Study.model_validate(raw)
     assert legacy.size == 12
-    assert legacy.manifest_json() == legacy.model_dump_json(exclude={"per_listener"})
-    assert legacy.manifest_json() == b.Study(**raw, per_listener=12).manifest_json()
+    assert legacy == b.Study(**raw, per_listener=12)
+    for checks in (
+        CHECKS[:1],
+        CHECKS[:3],
+        CHECKS[:3] + [CHECKS[0]],
+        CHECKS[:3] + [dict(CHECKS[3], recording=ROUNDS[0])],
+        CHECKS[:3] + [dict(CHECKS[3], choices=["a", "a", "b", "c"])],
+    ):
+        monkeypatch.setenv("TA_STUDY", json.dumps(dict(raw, checks=checks)))
+        assert browser().get("/api/state").status_code == 403
     for size in (10, 13, 16, "15", True):
         with pytest.raises(ValidationError):
             Manifest(
                 language="ta",
                 ids=ROUNDS,
-                recording="",
-                choices=raw["choices"],
-                answer=1,
+                checks=CHECKS,
                 human_reviewed=True,
                 per_listener=size,
             )
@@ -559,11 +658,12 @@ def test_review_to_release_to_findings(study, monkeypatch, request, per_listener
         run("update experiments set language='ml-IN'")
     manifest = preparation.Manifest(
         language="ml",
-        choices=["a", "b", "c", "d"],
-        answer=1,
+        checks=[
+            dict(check, recording=base64.b64encode(lab.placeholder(i)).decode())
+            for i, check in enumerate(CHECKS)
+        ],
         ids=pool_ids,
         per_listener=per_listener,
-        recording=base64.b64encode(lab.placeholder(1)).decode(),
         human_reviewed=True,
     )
     with pytest.raises(HTTPException):
@@ -583,6 +683,10 @@ def test_review_to_release_to_findings(study, monkeypatch, request, per_listener
         preparation.prepare(short)
     assert error.value.status_code == 422
     upload.assert_not_called()
+    duplicate = manifest.model_copy(update={"checks": [manifest.checks[0]] * 4})
+    with pytest.raises(HTTPException):
+        preparation.prepare(duplicate)
+    upload.assert_not_called()
     assert preparation.prepare(manifest) == {"count": len(pool_ids)}
     (saved,) = preparation.release_summaries()
     assert saved["pool_size"] == len(pool_ids)
@@ -593,8 +697,12 @@ def test_review_to_release_to_findings(study, monkeypatch, request, per_listener
         "pool_size",
         "round_size",
         "per_listener",
+        "check_count",
     }
-    upload.assert_called_once()
+    assert saved["check_count"] == upload.call_count == 4
+    reuse = manifest.model_copy(update={"checks": None, "reuse_checks": True})
+    assert preparation.prepare(reuse) == {"count": len(pool_ids)}
+    assert upload.call_count == 4
     preparation.revoke(digest)
     with b.transaction() as run:
         with pytest.raises(HTTPException):
@@ -605,18 +713,18 @@ def test_review_to_release_to_findings(study, monkeypatch, request, per_listener
     state = c.post(
         "/api/join?lang=ml", json=dict(PROFILE, first_language="മലയാളം")
     ).json()
-    for i in range(per_listener + 1):
+    for i in range(-1, per_listener + 1):
         assert state["total"] == per_listener
-        if i:
+        if i > 0:
             assert state["number"] == i
+        else:
+            assert state["stage"] == "check" and state["number"] == i + 2
         if i == 7:
             resumed = c.get("/api/state?lang=ml").json()
             assert resumed["step"] == state["step"] and resumed["total"] == per_listener
         assert c.get(state["audio"] + "?lang=ml").is_success
         study[0] += 3
-        fields = (
-            {"choice": state["choices"].index("b")} if not i else {"emotion": "unsure"}
-        )
+        fields = {"choice": check_choice(state)} if i <= 0 else {"emotion": "unsure"}
         state = c.post(
             "/api/" + state["stage"] + "?lang=ml",
             json=dict(step=state["step"], **fields),

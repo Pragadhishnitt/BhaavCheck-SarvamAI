@@ -163,3 +163,10 @@ th{position:sticky;top:0;background:#f5f3ee;color:#525167}
 .tools{flex-wrap:wrap}
 #deskTabs{margin-bottom:14px}
 @media(max-width:980px){.top{height:auto;flex-wrap:wrap;padding-block:12px}nav{order:3;width:100%}}
+
+.checkCard{border:1px solid var(--line);border-radius:12px;padding:14px;overflow-wrap:anywhere}
+.checkCard .stack{grid-template-columns:repeat(2,minmax(0,1fr))}
+.checkCard label:first-of-type,.checkCard label:nth-of-type(2),.checkCard label:last-of-type,.promptLine{grid-column:1/-1}
+.promptLine{line-height:1.65;color:var(--ink)}
+#checkEditor input[type=file]{display:block;max-width:100%;margin-top:8px}
+@media(max-width:520px){.checkCard .stack{grid-template-columns:1fr}}

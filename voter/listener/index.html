@@ -18,7 +18,7 @@
 <div class="eyebrow"><span lang="ta">தமிழ்</span> · <span id="size"></span> clips</div>
 <h1>Tamil listening test</h1>
 <p id="nativePrompt"></p>
-<p>Listen to AI voices and tell us what you hear. Start with a human voice to check your Tamil. No account or microphone needed.</p>
+<p>Listen to AI voices and tell us what you hear. First, check your Tamil with two short listening questions. No account or microphone needed.</p>
 <label>Nickname<input name="nickname" required maxlength="32" autocomplete="off" placeholder="Choose a nickname"></label>
 <label>First language<input name="first_language" required maxlength="50" list="languages" placeholder="Your first language" autocomplete="off"></label>
 <datalist id="languages"><option>Tamil</option><option>English</option><option>Hindi</option><option>Telugu</option><option>Malayalam</option><option>Kannada</option><option>Bengali</option><option>Marathi</option><option>Gujarati</option><option>Punjabi</option><option>Odia</option></datalist>
@@ -32,7 +32,7 @@
 <button disabled>Agree &amp; start →</button>
 </form>
 <form id="round" hidden>
-<div class="between"><span class="eyebrow">Tamil · <span lang="ta">தமிழ்</span></span><strong id="number"></strong></div>
+<div class="between"><span class="eyebrow">Tamil · <span lang="ta">தமிழ்</span></span><strong id="number" aria-live="polite"></strong></div>
 <progress aria-label="Clips completed"></progress>
 <h1></h1>
 <div class="player"><button id="play" type="button" disabled aria-label="Play">▶</button>

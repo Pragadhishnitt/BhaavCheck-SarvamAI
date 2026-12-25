@@ -234,7 +234,9 @@ def view(run, ctx):
     if not row["passed_check"]:
         index, item, order, assigned = current_check(row, study)
         return dict(
-            stage="check", number=index+1, checks=len(assigned),
+            stage="check",
+            number=index + 1,
+            checks=len(assigned),
             question=item.question,
             choices=[item.choices[i] for i in order],
             **common,
@@ -306,7 +308,11 @@ def audio(ticket: str, ctx=Depends(context)):
         raise HTTPException(409, STALE)
     with b.transaction() as run:
         row = listener(run, ctx, pair[1])
-    identifier = row["current_clip"] if row["passed_check"] else current_check(row, study)[1].recording
+    identifier = (
+        row["current_clip"]
+        if row["passed_check"]
+        else current_check(row, study)[1].recording
+    )
     raw, duration = b.recording(identifier)
     with b.transaction() as run:
         listener(run, ctx, pair[1], lock=True)
@@ -358,13 +364,17 @@ def advance(data, ctx, request):
             return JSONResponse({"detail": "Listen to the full recording first."}, 425)
         if isinstance(data, Check):
             index, item, order, assigned = current_check(row, study)
-            missed = row["reason"] == "comprehension" or order[data.choice] != item.answer
+            missed = (
+                row["reason"] == "comprehension" or order[data.choice] != item.answer
+            )
             if index + 1 < len(assigned):
                 # Rotate the ticket even on a miss. Never reveal which question failed.
                 run(
                     """update listeners set step=?,reason=?,delivered_at=null,duration=null
                     where id=?""",
-                    assigned[index+1]["step"], "comprehension" if missed else None, sid,
+                    assigned[index + 1]["step"],
+                    "comprehension" if missed else None,
+                    sid,
                 )
                 return view(run, ctx)
             if missed:
