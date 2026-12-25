@@ -7,8 +7,8 @@ from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
-from psycopg_pool import ConnectionPool
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 from app import lab
 

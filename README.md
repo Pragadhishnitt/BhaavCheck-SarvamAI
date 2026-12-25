@@ -12,11 +12,10 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 test -f .env || cp .env.example .env
 python -m pytest -q
-python scripts/generate_takes.py --mock
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
-Open [the listening lab](http://127.0.0.1:8765). The three mock sounds are calibration tones. Try starting B while A plays, seeking, and replaying. Finish each clip and select **Reveal experiment** to see which letter corresponds to each take. Refresh after generating more clips.
+Open [the studio](http://127.0.0.1:8765/admin). The [original blind player](http://127.0.0.1:8765/lab) plays the current local command-line batch and never fetches hosted audio.
 
 ## Live credit checkpoint
 
@@ -42,22 +41,15 @@ Milestone 1 collects no votes. A single owner's impressions cannot establish rec
 
 ## Experiment Studio · Milestone 2
 
-The studio is independent of the earlier CLI. Leave the local server bound to 127.0.0.1. Existing owners can go straight to [the studio](http://127.0.0.1:8765/admin). For a fresh install use the environment setup above, set a private `ADMIN_PASSWORD` and a random `SESSION_SECRET` in .env, then start the server. Run one server process. No provider keys are needed for local mocks.
+Set a private `ADMIN_PASSWORD` and random `SESSION_SECRET` in .env. Use one server process bound to loopback. Sign in at / or /admin. The Library shows real recordings only, including the latest local CLI speech batch. Its audio and review notes stay on the computer. Supabase batches remain private.
 
-### Manual acceptance walkthrough
+### Manual walkthrough
 
-1. Sign in with `ADMIN_PASSWORD`. The heading should say **Local storage / Mock synthesis**. The password stays on the local server and in the login form. Sign out after testing.
-2. Click **Try a sample sentence**, **Select all**, leave three takes and transcription checked. Verify 15 takes and zero speech or transcription calls. Choose **Generate mock takes**. Keep the tab open during the batch. Interrupted batches can have queued takes, which can be generated individually.
-3. Open **Audio library**. Each of five emotion groups has three takes. Play two in succession to check that the earlier one stops. Test **Filters** with Happy, Mock and Ready. Clear filters before checking the full batch.
-4. Open **Transcript & review**. For the sample, mock take 1 matches, take 2 omits the last word and take 3 adds a filler. The tones have no actual speech. Check **Unexpected sound**, type a note, mark reviewed and save. Reload to verify persistence. The pending count drops by one. The reviewed clip stays in the library and leaves **Review queue**.
-5. Deactivate another take. Filter by inactive, then reactivate it. Filter by flagged to see automated cues and manual flags together.
-6. Sign out. Visiting /api/admin/library should require sign-in. Back at the project root run `.venv/bin/python -m pytest -q` for authentication, retry, privacy, transcription, storage and playback API tests.
-
-The original listening lab still plays the current local CLI batch. **Import latest local takes** explicitly copies that batch into the local library only. It does not upload or transcribe anything. Importing twice reuses the batch. Skip this action to keep a mock-only library.
-
-### Provider switches
-
-Both `STUDIO_LIVE_TTS` and `STUDIO_LIVE_STT` default to false independently of the CLI. Live use requires explicit opt-in, `MOCK_SARVAM=false`, the API key and, for synthesis, the private `TTS_MODEL` value. Restart after changing configuration. Optional comma-separated `STUDIO_EXTRA_VOICES` adds supported Tamil speaker IDs. The basic form defaults to mock each time the page loads. Live transcription sends audio to the provider and may cost credits. Leave it disabled during private testing.
+1. Choose an experiment, then an emotion. Press **Play all** to compare performances. Use the waveform to seek. Search by sentence or voice and filter by review status.
+2. Open **Review** for the next active, unreviewed take. Listen, add optional flags and notes, then **Save & next**. Reopen reviewed takes in the Library. Deactivating a take removes it from Review. Reactivate it from the Inactive filter.
+3. To create a paid batch, set `MOCK_SARVAM=false`, `STUDIO_LIVE_TTS=true`, `SARVAM_API_KEY` and the private `TTS_MODEL` value in .env. Restart after changes. Transcription is separate and off by default. Optional `STUDIO_EXTRA_VOICES` adds comma-separated Tamil speaker IDs.
+4. Click **Create** or **Reuse settings**. Enter a Tamil sentence, select emotions and take count. Inspect the credit confirmation. Cancel to test without spending. Confirming sends real requests and saves the recordings in the configured library. Keep the tab open. If interrupted, refresh the library and check credits before generating queued or failed takes.
+5. Run `.venv/bin/python -m pytest -q` to test in isolation. Tests use temporary files and simulated provider responses. They do not seed the studio or call paid APIs.
 
 ### Optional hosted setup
 
@@ -65,7 +57,7 @@ Local storage uses ignored files under `experiments/studio/`. The hosted backend
 
 1. Use a dedicated Supabase project. Set `DATABASE_URL` to its PostgreSQL connection URI with schema privileges, `SUPABASE_URL` to the project root, and `SUPABASE_SERVICE_KEY` to the server-side credential. Keep these out of Git. The service key alone cannot run SQL.
 2. Set `STUDIO_BACKEND=supabase` and leave both live switches false. Run `.venv/bin/python -m app.store` once to apply the repeatable schema and provision/check the private bucket. Restart the server. The schema uses row-level security without public policies. Use a database role with server-side table access.
-3. Check the hosted storage label and repeat the mock walkthrough. This writes mock data and tones to your hosted project. Only the server uses the signed audio links, which expire after 60 seconds. Local live import is disabled on this backend.
+3. Verify that the hosted library opens. No data is seeded. Only the server uses the signed audio links, which expire after 60 seconds. Local live import is disabled on this backend.
 4. Set `STUDIO_BACKEND=local` and restart to return to the local library. For future HTTPS use set `COOKIE_SECURE=true`. The owner lab is still local-only, including its unauthenticated reveal route. Do not publish this server.
 
 Testing explicitly excludes real provider calls. Automated storage tests use simulated private-bucket responses. Use the hosted walkthrough only after the project connection is available.

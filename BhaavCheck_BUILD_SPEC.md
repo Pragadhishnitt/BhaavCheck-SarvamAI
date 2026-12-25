@@ -146,7 +146,7 @@ If behind, drop 105B suggestions first, then fading. Never drop voting, results 
 - Refer to the speech generator only as **Sarvam's latest TTS model**. Supply its identifier via private server configuration (`TTS_MODEL`). Exclude private guide URLs and identifiers from tracked code, documentation, browser output, exports and logs.
 - Milestone 2 uses a session-protected local owner studio at /admin. One neutral sentence and one voice per experiment, one or more emotions, three takes per emotion by default. Confirm visible maximum synthesis and transcription call counts before a live batch. A failed studio synthesis requires deliberate retry. No automatic paid batches.
 - Keep a separate experiment record for shared settings. Join it to clips and owner reviews. Use opaque WAV filenames and private storage. Local SQLite and files are the default. Hosted PostgreSQL and private object storage require explicit configuration.
-- Simulated transcription can demonstrate missing and additional words. Live transcription uses verbatim mode. Discrepancies are prompts for human review. Owner flags and notes, including unexpected sounds, never enter listener statistics.
+- Simulated transcription is confined to automated tests. Live transcription uses verbatim mode. Discrepancies are prompts for human review. Owner flags and notes, including unexpected sounds, never enter listener statistics.
 - Live STT, live TTS, local import and remote storage are separate choices. Keep owner review endpoints private and remove them from any future public voting deployment. No external submission or sharing in Milestone 2.
 
 
@@ -162,3 +162,10 @@ These are planned integrations. Milestone 2 completion remains independent of bo
 - **Acceptance** — Test both input paths across all five languages, Tamil-only bypass, language-specific voting links, a flagged draft, an edited translation, unavailable services and an unchanged sentence reused across takes. Verify no duplicate screening, no unapproved translations entering study generation and no leaks to blind listeners.
 
 Public references: [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism) and [Mayura](https://docs.sarvam.ai/api/api-guides-tutorials/models/mayura).
+
+
+## 16. Owner studio workflow update
+
+The owner studio opens at / and /admin. Show only real speech. Keep test fixtures isolated from the working library and review queue. The original blind player remains at /lab. Display the latest real CLI batch alongside hosted experiments, with local-only playback and review files. Never upload local recordings automatically.
+
+After explicit credit confirmation, open the new experiment and show each take as it becomes available. Compare one emotion at a time and reuse settings for additional batches. Review one active, unreviewed take at a time. Saving a review advances to the next take. No owner action counts as a listener vote.

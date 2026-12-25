@@ -7,7 +7,7 @@ from threading import Lock
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from app import lab, store, studio
+from app import lab, local_takes, store, studio
 
 router = APIRouter(prefix="/api/admin")
 attempts = defaultdict(deque)
@@ -72,13 +72,20 @@ def logout(request: Request):
     return {}
 
 
+@private.get("/local")
+def local_library():
+    return studio.json.loads(
+        studio.clean(studio.json.dumps(local_takes.latest(), ensure_ascii=False))
+    )
+
+
 @private.get("/library")
 def library():
     return {
         "clips": studio.library(),
         "voices": studio.voices("ta-IN"),
         "flags": studio.FLAGS,
-        "tts": studio.enabled("TTS"),
+        "tts": studio.enabled("TTS") and bool(lab.MODEL),
         "stt": studio.enabled("STT"),
         "remote": store.REMOTE,
         "importable": not store.REMOTE and (lab.DATA / "live/latest.json").exists(),
@@ -87,7 +94,8 @@ def library():
 
 @private.post("/experiments")
 def create(data: studio.Experiment):
-    return {"id": studio.create(data)}
+    eid = studio.create(data)
+    return {"id": eid, "clips": studio.library(eid)}
 
 
 @private.post("/import")
@@ -107,7 +115,13 @@ def transcribe(cid: str, paid: bool = False):
 
 @private.get("/clips/{cid}/audio")
 def audio(cid: str):
-    if studio.one(cid)["status"] != "ready":
+    if cid.startswith("local-"):
+        return Response(
+            local_takes.resolve(cid).with_suffix(".wav").read_bytes(),
+            media_type="audio/wav",
+        )
+    clip = studio.one(cid)
+    if clip["status"] != "ready" or clip["is_mock"]:
         raise HTTPException(404)
     return Response(store.get(cid), media_type="audio/wav")
 
@@ -120,9 +134,12 @@ class Review(BaseModel):
 
 @private.put("/clips/{cid}/review")
 def review(cid: str, data: Review):
-    studio.one(cid)
     if not set(data.flags).issubset(studio.FLAGS):
         raise HTTPException(422, "Unknown review category.")
+    if cid.startswith("local-"):
+        local_takes.update(cid, data.model_dump())
+        return {}
+    studio.one(cid)
     store.write(
         """insert into clip_reviews values(?,?,?,?,?) on conflict(clip_id)
         do update set flags=excluded.flags, notes=excluded.notes, reviewed=excluded.reviewed,
@@ -138,6 +155,9 @@ def review(cid: str, data: Review):
 
 @private.put("/clips/{cid}/active")
 def active(cid: str, active: bool):
+    if cid.startswith("local-"):
+        local_takes.update(cid, {"active": active})
+        return {}
     studio.one(cid)
     store.write("update clips set active=? where id=?", active, cid)
     return {}

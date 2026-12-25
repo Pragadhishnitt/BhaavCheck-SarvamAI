@@ -30,7 +30,7 @@ def current():
     return folder, json.loads((folder / "manifest.json").read_text())
 
 
-@app.get("/")
+@app.get("/lab")
 def home():
     return FileResponse(STATIC / "index.html")
 
@@ -74,6 +74,7 @@ def reveal():
     return json.loads(studio.clean(serialized))
 
 
+@app.get("/")
 @app.get("/admin")
 def studio_home():
     return FileResponse(STATIC / "studio.html")
@@ -97,7 +98,7 @@ async def private_cache(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; frame-ancestors 'none'; object-src 'none'"
+        "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'"
     )
     return response
 

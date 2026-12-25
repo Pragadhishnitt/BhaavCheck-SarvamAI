@@ -1,307 +1,462 @@
-const $ = selector => document.querySelector(selector)
-const emotions = ['happy','sad','angry','fear','neutral']
-let csrf, data, tab = 'new', active, timer, busy = false
-function message(text, persistent=false) {
-  clearTimeout(timer)
-  $('#message').textContent = text
-  if (!persistent) timer = setTimeout(()=>$('#message').textContent='',4500)
+const $=s=>document.querySelector(s)
+const emotions=['happy','sad','angry','fear','neutral']
+const quantity=(n,word)=>n+' '+word+(n===1?'':'s')
+const title=s=>s[0].toUpperCase()+s.slice(1)
+const voiceName=s=>s.split('_').map(title).filter(v=>v!=='Ta').join(' · ')
+const date=c=>new Date(c.created_at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})
+const local=c=>c.source==='local'
+const pending=c=>c.status==='ready' && c.active && !c.reviewed
+const issues=c=>[...c.flags,...c.warnings,c.error,c.stt_error,
+  c.missing.length?'Missing: '+c.missing.join(' '):'',c.extra.length?'Extra: '+c.extra.join(' '):''].filter(Boolean)
+let csrf, data, clips=[], tab, selected='', focusId='', busy=false, timer
+function node(tag,text='',cls=''){
+ const e=document.createElement(tag)
+ e.textContent=text
+ e.className=cls
+ return e
 }
-async function api(path,body,method=body?'POST':'GET') {
-  const res = await fetch('/api/admin/'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf||''},body:JSON.stringify(body)})
-  if (res.status===401 && path!=='login') location.reload()
-  if (!res.ok) throw Error((await res.json().catch(()=>({}))).detail||'Request failed. Check server configuration.')
-  return res.json()
+function button(text,action,cls=''){
+ const el=node('button',text,cls)
+ el.type='button'
+ el.onclick=action
+ return el
 }
-window.onunhandledrejection = event=>message(event.reason.message,true)
-function node(tag,text) {
-  const el=document.createElement(tag)
-  el.textContent=text
-  return el
+function choice(value,checked){
+ const el=node('label'),box=node('input')
+ box.type='checkbox'
+ box.value=value
+ box.checked=checked
+ el.append(box,title(value))
+ return el
 }
-function choice(value,checked) {
-  const label=node('label','')
-  const input=node('input','')
-  input.type='checkbox'
-  input.value=value
-  input.checked=checked
-  label.append(input,value)
-  return label
+const checked=el=>Array.from(el.querySelectorAll('input:checked'),e=>e.value)
+function message(text,keep=false){
+ clearTimeout(timer)
+ $('#message').textContent=text
+ $('#message').hidden=!text
+ if(!keep)timer=setTimeout(()=>$('#message').hidden=true,4000)
 }
-function voiceName(v){
-  const [name,,...role]=v.split('_')
-  return role.length ? name[0].toUpperCase()+name.slice(1)+' · '+role.join(' ') : v
+async function api(path,body,method=body?'POST':'GET'){
+ const r=await fetch('/api/admin/'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf||''},body:JSON.stringify(body)})
+ if(r.status===401&&path!=='login')location.reload()
+ if(!r.ok)throw Error((await r.json().catch(()=>({}))).detail||'Could not reach the studio. Refresh and retry.')
+ return r.json()
 }
-function options(el,values,first) {
-  const previous=el.value
-  el.replaceChildren(...values.map(v=>new Option(['voice','voices'].includes(el.id)?voiceName(v):v,v)))
-  if(first) el.prepend(new Option(first,''))
-  if (values.includes(previous)||first) el.value=values.includes(previous)?previous:''
+window.onunhandledrejection=e=>message(e.reason.message||'Something went wrong. Please retry.',true)
+function confirmCost(heading,text,label){
+ const d=$('#confirm')
+ $('#confirmTitle').textContent=heading
+ $('#confirmText').textContent=text
+ $('#approve').textContent=label
+ $('#approve').onclick=()=>d.close('yes')
+ $('#cancel').onclick=()=>d.close('no')
+ d.returnValue=''
+ d.showModal()
+ return new Promise(resolve=>d.onclose=()=>resolve(d.returnValue==='yes'))
 }
-function selected(el) {
-  return Array.from(el.querySelectorAll('input:checked'),e=>e.value)
+function groups(list){
+ const map=new Map()
+ for(const c of list){
+  if(!map.has(c.experiment_id))map.set(c.experiment_id,[])
+  map.get(c.experiment_id).push(c)
+ }
+ return map
 }
-function flagged(c) {
-  return c.flags.length||c.warnings.length||c.missing.length||c.extra.length||c.stt_error||c.error
+function counts(){
+ $('#stats').textContent=quantity(groups(clips).size,'experiment')+' · '+quantity(clips.filter(c=>c.status==='ready').length,'recording')+' · '+clips.filter(c=>issues(c).length).length+' flagged'
+ $('#count').textContent=clips.filter(pending).length
+ const scope=$('#scope'),prev=scope.value
+ scope.replaceChildren(new Option('All pending takes',''))
+ for(const [id,rows] of groups(clips)){
+  const c=rows[0]
+  scope.add(new Option(c.sentence+' · '+date(c),id))
+ }
+ if([...scope.options].some(o=>o.value===prev))scope.value=prev
 }
-async function load() {
-  data=await api('library')
-  const clips=data.clips
-  $('#location').textContent=(data.remote?'Private Supabase':'Local storage')+'　/　'+(data.tts?'Live synthesis enabled':'Mock synthesis')
-  $('#stats').replaceChildren(...Object.entries({
-    Experiments:new Set(clips.map(c=>c.experiment_id)).size,
-    'Ready takes':clips.filter(c=>c.status==='ready').length,
-    Flagged:clips.filter(flagged).length,
-    'Pending review':clips.filter(c=>!c.reviewed).length
-  }).map(([k,v])=>{const div=node('div',k);div.prepend(node('strong',v+' '));return div}))
-  options($('#voice'),data.voices)
-  options($('#voices'),Array.from(new Set([...data.voices,...clips.map(c=>c.voice)])),'All voices')
-  if(data.tts && $('#mode').options.length===1) $('#mode').add(new Option('Live · paid requests','live'))
-  $('#import').hidden=!data.importable
-  preview()
+async function load(){
+ const [db,files]=await Promise.all([api('library'),api('local')])
+ data=db
+ clips=[...db.clips,...files.filter(c=>!db.clips.some(x=>x.source===c.experiment_id.slice(6)))].sort((a,b)=>b.created_at.localeCompare(a.created_at))
+ $('#storage').textContent=data.remote?'Private Supabase · Local files stay on this device':'Local storage'
+ $('#voice').replaceChildren(...data.voices.map(v=>new Option(voiceName(v),v)))
+ $('#sttLabel').hidden=!data.stt
+ counts()
+ preview()
 }
-async function start(auth) {
-  csrf=auth.csrf
-  $('#login').hidden=auth.owner
-  if(!auth.owner){$('#password').focus();return}
-  await load()
-  $('#work').hidden=$('#logout').hidden=false
-  show('new')
+async function start(session){
+ csrf=session.csrf
+ $('#loading').hidden=true
+ $('#login').hidden=session.owner
+ if(!session.owner){$('#password').focus();return}
+ $('#loading').hidden=false
+ try{await load()}catch(err){$('#loading').textContent='Unable to load recordings. Reload to retry.';throw err}
+ $('#loading').hidden=$('#login').hidden=true
+ $('#work').hidden=$('nav').hidden=$('#logout').hidden=false
+ show(clips.length?'library':'new')
 }
 $('#login').onsubmit=async e=>{
-  e.preventDefault()
-  const auth=await api('login',{password:$('#password').value})
-  $('#password').value=''
-  message('')
-  await start(auth)
+ e.preventDefault()
+ const auth=await api('login',{password:$('#password').value})
+ $('#password').value=''
+ message('')
+ await start(auth)
 }
-$('#logout').onclick=async()=>{await api('logout',{});location.reload()}
+$('#logout').onclick=async()=>{stop();await api('logout',{});location.reload()}
 function show(next){
-  active?.pause()
-  tab=next
-  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('current',b.dataset.tab===tab))
-  $('#new').hidden=tab!=='new'
-  $('#collection').hidden=tab==='new'
-  if(tab!=='new') render()
+ stop()
+ tab=next
+ for(const el of document.querySelectorAll('section'))el.hidden=el.id!==next
+ for(const b of document.querySelectorAll('nav button')){
+  b.classList.toggle('selected',b.dataset.tab===next)
+  b.setAttribute('aria-current',b.dataset.tab===next?'page':'false')
+ }
+ if(next==='library')render()
+ if(next==='queue')review()
+ window.scrollTo(0,0)
 }
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.tab))
+for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>{focusId='';$('#scope').value='';show(b.dataset.tab)}
+$('#refresh').onclick=async()=>{
+ $('#refresh').disabled=true
+ try{await load();render();message('Library updated.')}finally{$('#refresh').disabled=false}
+}
+
+// Fetch a clip once for both the waveform and playback. Keep a small in-memory cache.
+const sounds=new Map()
+let active,sequence=0
+function stop(){
+ sequence++
+ if(active){active.pause();active=null}
+}
+async function sound(id){
+ if(!sounds.has(id)){
+  const promise=(async()=>{
+   const response=await fetch('/api/admin/clips/'+id+'/audio')
+   if(!response.ok)throw Error('Audio unavailable. Try again.')
+   const blob=await response.blob()
+   const samples=(await new OfflineAudioContext(1,1,22050).decodeAudioData(await blob.arrayBuffer())).getChannelData(0)
+   const peaks=Array.from({length:140},(_,i)=>{
+    let peak=0
+    for(let j=Math.floor(i*samples.length/140);j<Math.floor((i+1)*samples.length/140);j++)peak=Math.max(peak,Math.abs(samples[j]))
+    return peak
+   })
+   const max=Math.max(.001,...peaks)
+   return {blob,peaks:peaks.map(v=>3+45*Math.sqrt(v/max))}
+  })()
+  sounds.set(id,promise)
+  promise.catch(()=>sounds.delete(id))
+  if(sounds.size>18)sounds.delete(sounds.keys().next().value)
+ }
+ return sounds.get(id)
+}
+function player(c){
+ const el=$('#player').content.firstElementChild.cloneNode(true)
+ const get=s=>el.querySelector(s),btn=get('button'),canvas=get('canvas'),slider=get('input'),audio=new Audio()
+ el.dataset.clip=c.id
+ const name='Take '+c.take_no
+ get('strong').textContent=name
+ slider.max=c.duration
+ slider.setAttribute('aria-label','Seek '+name)
+ btn.setAttribute('aria-label','Play '+name)
+ get('time').textContent=c.duration.toFixed(2)+'s'
+ let peaks,blob
+ function draw(){
+  if(!peaks)return
+  const ctx=canvas.getContext('2d')
+  ctx.clearRect(0,0,700,104)
+  peaks.forEach((v,i)=>{
+   ctx.fillStyle=i/140<Number(slider.value)/c.duration?'#dd5423':'#707596'
+   ctx.fillRect(5*i,52-v,3,2*v)
+  })
+ }
+ async function prepare(){
+  try{
+   const item=await sound(c.id)
+   blob=item.blob
+   peaks=item.peaks
+   draw()
+   btn.textContent='▶'
+  }catch(err){btn.textContent='↻';btn.title=err.message}
+ }
+ btn.textContent='…'
+ prepare()
+ slider.oninput=()=>{if(audio.src)audio.currentTime=Number(slider.value);draw()}
+ audio.ontimeupdate=()=>{
+  slider.value=audio.currentTime
+  get('time').textContent=(audio.ended?c.duration:audio.currentTime).toFixed(2)+'s'
+  draw()
+ }
+ audio.onpause=audio.onplay=()=>{
+  btn.textContent=audio.paused?'▶':'Ⅱ'
+  btn.setAttribute('aria-label',(audio.paused?'Play ':'Pause ')+name)
+  el.classList.toggle('playing',!audio.paused)
+ }
+ async function play(token,next){
+  if(!blob)await prepare()
+  if(!el.isConnected||token!==sequence)return
+  if(!blob){message('Could not load the recording. Try again.');return}
+  active=audio
+  if(!audio.src){
+   const url=URL.createObjectURL(blob)
+   audio.onloadeddata=()=>URL.revokeObjectURL(url)
+   audio.src=url
+  }
+  audio.currentTime=next||Number(slider.value)>=c.duration-.01?0:Number(slider.value)
+  audio.onended=()=>{if(token===sequence&&next)next()}
+  try{await audio.play()}catch(e){if(e.name!=='AbortError')message('Playback blocked. Tap play to retry.')}
+ }
+ btn.onclick=()=>{
+  const wasPlaying=!audio.paused
+  stop()
+  if(!wasPlaying)play(sequence)
+ }
+ el.playTake=play
+ return el
+}
+function openReview(c){
+ focusId=c.id
+ $('#scope').value=c.experiment_id
+ show('queue')
+}
+let emotion=''
+function render(keepPlaying=false){
+ const old=new Map()
+ if(keepPlaying===true){
+  for(const track of document.querySelectorAll('#experiment .track[data-clip]'))old.set(track.dataset.clip,track)
+ }else stop()
+ const filter=$('#state').value,query=$('#search').value.trim().toLowerCase()
+ const results=clips.filter(c=>
+  (c.sentence+' '+c.voice+' '+c.intended_emotion).toLowerCase().includes(query)&&
+  (!$('#emotion').value||c.intended_emotion===$('#emotion').value)&&
+  (!filter||({Flagged:issues(c).length,Pending:pending(c),Reviewed:c.reviewed,Inactive:!c.active,Failed:c.status==='failed',Queued:c.status==='queued'})[filter]))
+ const batches=groups(results)
+ if(!batches.has(selected))selected=batches.keys().next().value
+ const list=$('#batches'),panel=$('#experiment')
+ list.replaceChildren()
+ panel.replaceChildren()
+ for(const [id,batch] of batches){
+  const c=batch[0]
+  const b=button('',()=>{selected=id;emotion='';render();if(innerWidth<761)panel.scrollIntoView({block:'start'})},'batch'+(id===selected?' active':''))
+  const labels=[...new Set(batch.map(c=>title(c.intended_emotion)))].join(' · ')
+  b.append(node('small',labels,'kicker'),node('strong',c.sentence),node('small',quantity(batch.length,'take')+' · '+date(c)))
+  list.append(b)
+ }
+ if(!selected){
+  panel.append(node('h2',clips.length?'No matching takes':'Start with one sentence'),button(clips.length?'Clear filters':'Create an experiment',()=>{resetFilters();clips.length?render():show('new')},'link'))
+  return
+ }
+ const batch=batches.get(selected),c=batch[0]
+ const heading=node('div','','between')
+ heading.append(node('span',voiceName(c.voice)+' · Tamil','kicker'),node('span',local(c)?'Local only':data.remote?'Private Supabase':'Local storage','pill'))
+ const text=node('h3',c.sentence)
+ text.lang='ta'
+ panel.append(heading,text,node('small',date(c)+' · '+batch.filter(pending).length+' pending review'))
+ const labels=[...new Set(batch.map(x=>x.intended_emotion))]
+ if(!labels.includes(emotion))emotion=labels[0]
+ const bar=node('div','','tools')
+ for(const value of labels)bar.append(button(title(value),()=>{emotion=value;render()},value===emotion?'selected':''))
+ panel.append(bar)
+ const tracks=[]
+ for(const item of batch.filter(x=>x.intended_emotion===emotion)){
+  if(item.status!=='ready'){
+   const row=node('div','','track')
+   row.append(node('strong','Take '+item.take_no),node('small',item.error||title(item.status)))
+   if(!busy&&data.tts&&['failed','queued'].includes(item.status)){
+    row.append(button(item.error?'Retry':'Generate',async()=>{
+     if(await confirmCost('Generate one take?',item.sentence+'\nOne paid speech request.','Generate'))await generate([item],false)
+    },'link'))
+   }
+   panel.append(row)
+   continue
+  }
+  if(old.has(item.id)){
+   const track=old.get(item.id)
+   panel.append(track)
+   tracks.push(track)
+   continue
+  }
+  const track=player(item)
+  const action=button(!item.active?'Inactive':item.reviewed?'Reviewed ✓':issues(item).length?'Flagged':'Review →',()=>openReview(item),'review'+(item.reviewed?' reviewed':''))
+  track.append(action)
+  tracks.push(track)
+  panel.append(track)
+ }
+ const foot=node('div','','info')
+ if(tracks.length>1)foot.append(button('▶  Play all',()=>{
+  stop()
+  const token=sequence
+  let i=0
+  function next(){if(i<tracks.length)tracks[i++].playTake(token,next)}
+  next()
+ },'link'))
+ foot.append(node('small',local(c)?'Audio and notes stay on this computer.':''))
+ if(local(c))foot.append(button('Blind listen ↗',()=>location.href='/lab'))
+ foot.append(button('Reuse settings',()=>{
+  $('#sentence').value=c.sentence
+  $('#voice').value=c.voice
+  const original=clips.filter(x=>x.experiment_id===selected)
+  $('#takes').value=Math.max(...original.map(x=>x.take_no))
+  document.querySelectorAll('#emotions input').forEach(i=>i.checked=original.some(x=>x.intended_emotion===i.value))
+  preview();show('new')
+ }))
+ panel.append(foot)
+}
+function resetFilters(){
+ for(const id of ['#search','#emotion','#state'])$(id).value=''
+ emotion=''
+}
+for(const id of ['#search','#emotion','#state'])$(id).oninput=()=>{emotion='';render()}
+for(const e of emotions)$('#emotion').add(new Option(title(e),e))
+$('#emotion').prepend(new Option('Emotion','',true,true))
+
+$('#scope').onchange=()=>{focusId='';review()}
+function review(){
+ stop()
+ const box=$('#reviewItem'),scope=$('#scope').value
+ const list=clips.filter(c=>pending(c)&&(!scope||c.experiment_id===scope))
+ const c=clips.find(x=>x.id===focusId)||list[0]
+ box.replaceChildren()
+ box.className='panel'
+ if(!c){
+  box.append(node('h2','All caught up'),node('p','No active takes are waiting in this selection.'),button('Return to library',()=>show('library'),'link'))
+  return
+ }
+ focusId=c.id
+ const top=node('div','','between')
+ top.append(node('span',title(c.intended_emotion)+' · '+voiceName(c.voice),'kicker'),node('small',!c.active?'Inactive':c.reviewed?'Reviewed':list.length+' left to review'))
+ box.append(top,node('h3',c.sentence),player(c))
+ const details=node('details')
+ details.append(node('summary','Transcript & recording details'),
+   node('p',c.transcript||'No transcript. Listen to check the wording.'),
+   node('small',[local(c)?'Local only':date(c),c.latency_ms+' ms',c.request_id].filter(Boolean).join(' · ')))
+ if(!local(c)&&data.stt&&c.duration<=30){
+  const transcribe=button('Transcribe',async()=>{
+   if(!await confirmCost('Transcribe this take?','Send this recording to Sarvam for one paid transcription.','Transcribe'))return
+   transcribe.disabled=true
+   try{
+    const r=await api('clips/'+c.id+'/transcribe?paid=true',{})
+    if(r.error){message(r.error);return}
+    Object.assign(c,r,{stt_error:null})
+    details.querySelector('p').textContent=c.transcript
+    warnings.textContent=issues(c).join(' · ')
+    counts()
+   }finally{transcribe.disabled=false}
+  },'link')
+  details.append(transcribe)
+ }
+ const warnings=node('p',issues(c).join(' · '),'notice')
+ const flags=node('div','','choices')
+ flags.append(...data.flags.map(f=>choice(f,c.flags.includes(f))))
+ const notes=node('textarea')
+ notes.value=c.notes||''
+ notes.maxLength=2000
+ notes.placeholder='Notes for this take (optional)'
+ notes.setAttribute('aria-label','Review notes')
+ const actions=node('div','','between')
+ const skip=button('Skip',()=>{
+  focusId=list[(list.indexOf(c)+1)%list.length].id
+  review()
+ })
+ skip.hidden=list.length<2
+ const save=button(c.reviewed||!c.active?'Save changes':'Save & next →',async()=>{
+  const edits={flags:checked(flags),notes:notes.value,reviewed:true}
+  save.disabled=true
+  try{
+   await api('clips/'+c.id+'/review',edits,'PUT')
+   Object.assign(c,edits)
+   counts()
+   if(tab==='queue'&&focusId===c.id){focusId='';review()}
+   message('Review saved.')
+  }finally{save.disabled=false}
+ },'primary')
+ const toggle=button(c.active?'Deactivate':'Reactivate',async()=>{
+  toggle.disabled=true
+  try{
+   await api('clips/'+c.id+'/active?active='+!c.active,{},'PUT')
+   c.active=!c.active
+   counts()
+   if(tab==='queue'&&focusId===c.id){focusId='';review()}
+   message(c.active?'Take reactivated.':'Take removed from the review queue.')
+  }finally{toggle.disabled=false}
+ })
+ actions.append(toggle,skip,save)
+ box.append(warnings,details,node('b','Anything to flag?'),node('p','Leave these unchecked if it sounds good.'),flags,notes,actions)
+}
 $('#emotions').append(...emotions.map(e=>choice(e,e==='happy')))
-options($('#emotion'),emotions,'All emotions')
-$('#all').onclick=()=>{
-  const all=selected($('#emotions')).length===5
-  $('#emotions').querySelectorAll('input').forEach(i=>i.checked=!all)
-  preview()
-}
 $('#sample').onclick=()=>{$('#sentence').value='இது ஒரு சோதனை.';preview()}
-let waveKey=''
+$('#all').onclick=()=>{
+ const all=checked($('#emotions')).length===5
+ $('#emotions').querySelectorAll('input').forEach(i=>i.checked=!all)
+ preview()
+}
 function preview(){
-  const list=selected($('#emotions')), takes=Number($('#takes').value), total=list.length*takes
-  const live=$('#mode').value==='live'
-  const stt=$('#stt')
-  stt.disabled=live&&!data.stt
-  if(stt.disabled)stt.checked=false
-  const size=Array.from($('#sentence').value.trim().normalize('NFC')).length+
-    Math.max(0,...list.map(e=>e==='neutral'?0:e.length+2))
-  $('#length').textContent=size+' / 500 incl. tag'
-  $('#total').textContent=total+(total===1?' take':' takes')
-  if(waveKey!==list.length+'-'+takes){
-  waveKey=list.length+'-'+takes
-  const canvas=$('#wave'),ctx=canvas.getContext('2d')
-  ctx.clearRect(0,0,680,180)
-  for(let layer=0;layer<25;layer++){
-    ctx.beginPath()
-    for(let x=0;x<=680;x+=2){
-      const t=x/680, m=layer/24
-      const y=90+Math.sin(t*Math.PI)**1.7*(52+25*Math.cos(11*t+list.length*.2))*Math.sin((t*4+takes*.05)*Math.PI+m*2.8+2*Math.cos(t*10+m))
-      ctx.lineTo(x,y)
-    }
-    ctx.strokeStyle='rgba(216,75,25,.5)'
-    ctx.lineWidth=1.6
-    ctx.stroke()
-  }
-  }
-  $('#cost').textContent=list.length+(list.length===1?' emotion':' emotions')+' × '+takes+(takes===1?' take':' takes')+'\n'+
-    (live?total:0)+' synthesis calls  ·  '+(live&&stt.checked?total:0)+' transcription calls'
-  $('#explain').textContent=live?'AI speech from '+ "Sarvam's latest TTS model. Each request may cost credits.":
-    'Uses test tones and simulated transcripts. No credits needed.'
-  $('#run').textContent=live?'Confirm paid batch →':'Generate mock takes →'
-  $('#run').disabled=busy||size>500||!total
-  $('#all').textContent=list.length===5?'Clear all':'Select all'
-  return {sentence:$('#sentence').value,voice:$('#voice').value,language:$('#language').value,
-    emotions:list,takes,live,confirm_calls:live?total:0}
+ const list=checked($('#emotions')),takes=Number($('#takes').value),total=list.length*takes
+ const sentence=$('#sentence').value.trim().normalize('NFC')
+ const size=Array.from(sentence).length+Math.max(0,...list.map(e=>e==='neutral'?0:e.length+2))
+ $('#sentence').setCustomValidity(size>500?'Shorten the sentence to fit the emotion tag.':'')
+ $('#length').textContent=size+' / 500 incl. tag'
+ $('#total').textContent=total+(total===1?' take':' takes')
+ $('#cost').textContent=quantity(list.length,'emotion')+' × '+quantity(takes,'take')+'\n'+quantity(total,'synthesis call')+' · '+quantity(data.stt&&$('#stt').checked?total:0,'transcription call')
+ $('#explain').textContent=data.tts?'Uses Sarvam credits. You’ll confirm the exact batch before generation.':'Generation is disabled. Check the live speech settings on the server.'
+ $('#run').disabled=busy||!data.tts||!total
+ $('#all').textContent=list.length===5?'Clear all':'Select all'
+ return {sentence,voice:$('#voice').value,language:$('#language').value,emotions:list,takes,live:true,confirm_calls:total}
 }
 $('#setup').oninput=preview
-$('#toggle').onclick=()=>{
-  const panel=$('.filters')
-  panel.hidden=!panel.hidden
-  $('#toggle').setAttribute('aria-expanded',String(!panel.hidden))
-  $('#toggle').textContent=panel.hidden?'Filters ＋':'Filters −'
+function setBusy(value){
+ busy=value
+ $('#setup').inert=value
+ $('#refresh').disabled=value
+ $('#logout').disabled=value
+ $('#progress').hidden=!value
+ preview()
 }
-$('#search').oninput=render
-$('#mode').onchange=$('#stt').onchange=preview
+async function generate(rows,stt){
+ setBusy(true)
+ resetFilters()
+ selected=rows[0].experiment_id
+ try{
+  for(const [i,c] of rows.entries()){
+   $('#progress').textContent='Generating '+(i+1)+' of '+rows.length+' · '+title(c.intended_emotion)+' · Take '+c.take_no+'. Keep this page open.'
+   c.status='generating'
+   if(i===0)show('library')
+   else if(tab==='library'&&selected===c.experiment_id)render(true)
+   const path='clips/'+c.id+'/'
+   const result=await api(path+'generate?paid=true',{})
+   Object.assign(c,result,{status:result.error?'failed':'ready'})
+   if(result.error){message('Stopped after a failed take. Check credits before retrying.',true);return}
+   counts()
+   if(stt&&c.duration<=30){
+    $('#progress').textContent='Transcribing take '+(i+1)+' of '+rows.length+'…'
+    const trans=await api(path+'transcribe?paid=true',{})
+    if(trans.error)c.stt_error=trans.error
+    else Object.assign(c,trans)
+   }
+  }
+  message('Saved '+rows.length+(rows.length===1?' take.':' takes.'))
+ }catch(err){
+  message('Batch interrupted. Refresh the library before retrying any paid request.',true)
+ }finally{
+  setBusy(false)
+  counts()
+  if(tab==='library'&&selected===rows[0].experiment_id)render(true)
+ }
+}
 $('#setup').onsubmit=async e=>{
-  e.preventDefault()
-  if(busy)return
-  const params=preview(), stt=$('#stt').checked
-  if(params.live&&!confirm('Spend credits?\n'+$('#cost').textContent))return
-  busy=true
-  const progress=$('#progress')
-  progress.max=params.emotions.length*params.takes
-  progress.value=0
-  progress.hidden=false
-  $('#setup').inert=true
-  $('aside').inert=true
-  $('nav').inert=true
-  try{
-    const {id}=await api('experiments',params)
-    const batch=(await api('library')).clips.filter(c=>c.experiment_id===id)
-    let errors=0
-    for(const c of batch){
-      const base='clips/'+c.id+'/'
-      const paid='?paid='+params.live
-      const result=await api(base+'generate'+paid,{})
-      if(result.error)errors++
-      else if(stt && (await api(base+'transcribe'+paid,{})).error)errors++
-      progress.value++
-      if(result.error&&params.live)break
-    }
-    await load()
-    document.querySelectorAll('.filters>*, #search').forEach(e=>e.value='')
-    show('library')
-    message(errors?'Check failed or queued takes in the library.':'Batch ready for review.')
-  }finally{
-    busy=false
-    $('#setup').inert=$('aside').inert=$('nav').inert=false
-    progress.hidden=true
-    preview()
-  }
+ e.preventDefault()
+ if(busy||!data.tts)return
+ const params=preview(),stt=data.stt&&$('#stt').checked
+ if(!/[\u0b80-\u0bff]/.test(params.sentence)||/[<>\[\]\r\n]/.test(params.sentence)){
+  message('Use one line of Tamil text without tags.');return
+ }
+ if(!await confirmCost('Generate '+params.confirm_calls+' paid take'+(params.confirm_calls===1?'':'s')+'?',
+    params.sentence+'\n\n'+voiceName(params.voice)+' · '+params.emotions.map(title).join(', ')+'\n'+$('#cost').textContent+'\n\nAudio will be saved '+(data.remote?'in private Supabase.':'on this computer.'),'Use credits & generate'))return
+ setBusy(true)
+ $('#progress').textContent='Preparing your batch…'
+ try{
+  const batch=await api('experiments',params)
+  clips.unshift(...batch.clips)
+  counts()
+  await generate(batch.clips,stt)
+ }finally{setBusy(false)}
 }
-$('#import').onclick=async()=>{
-  if(!confirm('Copy the latest live batch to this local library? No uploads or transcription.'))return
-  await api('import',{})
-  await load()
-  render()
-  message('Local batch available.')
-}
-const peaksCache=new Map()
-let observers=[]
-function player(el,c){
-  const canvas=el.querySelector('canvas'), btn=el.querySelector('.listen')
-  const url='/api/admin/clips/'+c.id+'/audio'
-  const audio=new Audio()
-  let peaks
-  el.querySelector('time').textContent=c.duration.toFixed(2)+'s'
-  function draw(){
-    if(!peaks)return
-    const ctx=canvas.getContext('2d')
-    canvas.width=400
-    canvas.height=96
-    peaks.forEach((h,i)=>{
-      ctx.fillStyle=i<80*audio.currentTime/c.duration?'#e45122':'#777896'
-      ctx.fillRect(5*i,48-h,3,2*h)
-    })
-  }
-  const observer=new IntersectionObserver(async entries=>{
-    if(!entries[0].isIntersecting)return
-    observer.disconnect()
-    if(peaksCache.has(c.id)){
-      peaks=peaksCache.get(c.id)
-      draw()
-      return
-    }
-    const response=await fetch(url)
-    if(!response.ok||!canvas.isConnected)return
-    const samples=(await new OfflineAudioContext(1,1,44100).decodeAudioData(await response.arrayBuffer())).getChannelData(0)
-    peaks=Array.from({length:80},(_,i)=>{
-      let peak=0
-      for(let j=Math.floor(i*samples.length/80);j<(i+1)*samples.length/80;j++)peak=Math.max(peak,Math.abs(samples[j]))
-      return peak
-    })
-    const max=Math.max(.001,...peaks)
-    peaks=peaks.map(v=>2+43*v/max)
-    if(peaksCache.size>=120)peaksCache.delete(peaksCache.keys().next().value)
-    peaksCache.set(c.id,peaks)
-    draw()
-  })
-  observers.push(observer)
-  observer.observe(canvas)
-  btn.onclick=async()=>{
-    if(!audio.paused)return audio.pause()
-    active?.pause()
-    active=audio
-    if(!audio.src)audio.src=url
-    await audio.play()
-  }
-  audio.onpause=audio.onplay=()=>btn.textContent=audio.paused?'▶':'Ⅱ'
-  audio.ontimeupdate=draw
-}
-function card(c){
-  const el=$('#clip').content.firstElementChild.cloneNode(true)
-  const get=s=>el.querySelector(s)
-  get('strong').textContent='Take '+c.take_no
-  get('.title span').textContent=(c.is_mock?'Mock':'Live')+' · '+(!c.active?'Inactive':c.reviewed?'Reviewed':c.status)+(c.latency_ms!=null?' · '+c.latency_ms+' ms':'')
-  const ready=c.status==='ready'
-  if(ready)player(el,c)
-  else get('.sound').hidden=true
-  get('.meta').textContent=c.request_id?'Request '+c.request_id:''
-  get('.warning').textContent=[c.error,c.stt_error,...c.warnings,...c.flags,
-    c.missing.length?'Missing: '+c.missing.join(' '):'',c.extra.length?'Extra: '+c.extra.join(' '):''].filter(Boolean).join(' · ')
-  const base='clips/'+c.id+'/'
-  function control(label,path,method='POST',charge=false){
-    const btn=node('button',label)
-    btn.onclick=async()=>{
-      if(charge&&!confirm('Make one paid '+label.toLowerCase()+' request?'))return
-      btn.disabled=true
-      try{await api(base+path,{},method);await load();render()}finally{btn.disabled=false}
-    }
-    get('.controls').append(btn)
-  }
-  control(c.active?'Deactivate':'Activate','active?active='+!c.active,'PUT')
-  if(['failed','queued'].includes(c.status)&&(c.is_mock||data.tts))control(c.error?'Retry generation':'Generate','generate?paid='+!c.is_mock,'POST',!c.is_mock)
-  if(ready&&(c.is_mock||data.stt))control('Transcribe','transcribe?paid='+!c.is_mock,'POST',!c.is_mock)
-  get('.compare').textContent='Original · '+c.sentence+'\n'+(c.is_mock?'Simulated':'Transcript')+' · '+(c.transcript||'Not transcribed')+'\nDifferences are cues for review.'
-  get('.flags').append(...data.flags.map(f=>choice(f,c.flags.includes(f))))
-  get('textarea').value=c.notes||''
-  get('.done').checked=!!c.reviewed
-  get('.save').onclick=async()=>{
-    await api(base+'review',{flags:selected(get('.flags')),notes:get('textarea').value,reviewed:get('.done').checked},'PUT')
-    await load()
-    render()
-    message('Review saved.')
-  }
-  return el
-}
-function render(){
-  observers.forEach(o=>o.disconnect())
-  observers=[]
-  active?.pause()
-  const list=data.clips.filter(c=> {
-    const filters={voices:c.voice,lang:c.language,emotion:c.intended_emotion,type:c.is_mock?'Mock':'Live',
-      state:$('#state').value==='inactive'&&!c.active?'inactive':c.status,
-      review:$('#review').value==='Flagged'&&flagged(c)?'Flagged':c.reviewed?'Reviewed':'Pending'}
-    return (tab!=='queue'||!c.reviewed)&&c.sentence.includes($('#search').value.trim())&&
-      Object.entries(filters).every(([k,v])=>!$('#'+k).value||$('#'+k).value===v)
-  })
-  const n=Array.from(document.querySelectorAll('.filters select')).filter(e=>e.value).length
-  if($('.filters').hidden)$('#toggle').textContent=n?'Filters ('+n+')':'Filters ＋'
-  $('#matches').textContent=list.length+' takes'
-  const cards=$('#cards')
-  cards.replaceChildren()
-  if(!list.length) cards.append(node('p',tab==='queue'?'No pending takes match these filters.':'No matching audio. Try a new experiment or adjust the filters.'))
-  let group,emotion,grid
-  for(const c of list){
-    if(c.experiment_id!==group){
-      group=c.experiment_id
-      emotion=null
-      cards.append(node('h2',c.sentence),node('small',voiceName(c.voice)+' · '+c.language+' · '+new Date(c.created_at).toLocaleString()))
-    }
-    if(c.intended_emotion!==emotion){
-      emotion=c.intended_emotion
-      grid=node('div','')
-      grid.className='grid'
-      cards.append(node('h3',emotion),grid)
-    }
-    grid.append(card(c))
-  }
-}
-$('.filters').oninput=render
 api('session').then(start)

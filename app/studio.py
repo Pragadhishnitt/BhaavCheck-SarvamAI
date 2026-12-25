@@ -87,18 +87,16 @@ class Experiment(BaseModel):
 
 
 def create(data, source="studio", imported=None):
+    if not data.live:
+        raise HTTPException(422, "Studio only accepts confirmed live batches.")
     if data.voice not in voices(data.language) or len(set(data.emotions)) != len(
         data.emotions
     ):
         raise HTTPException(422, "Check voice or repeated emotions.")
-    if (
-        data.live
-        and imported is None
-        and (
-            not enabled("TTS")
-            or data.confirm_calls != len(data.emotions) * data.takes
-            or not lab.MODEL
-        )
+    if imported is None and (
+        not enabled("TTS")
+        or data.confirm_calls != len(data.emotions) * data.takes
+        or not lab.MODEL
     ):
         raise HTTPException(
             403, "Live generation disabled or call count not confirmed."
@@ -131,39 +129,45 @@ def create(data, source="studio", imported=None):
             not data.live,
             source,
         )
+        pending = []
         for e, (_, tagged) in prompts.items():
             for n in range(1, data.takes + 1):
                 cid = uuid4().hex
-                store.execute(
-                    db,
-                    """insert into clips(id,experiment_id,intended_emotion,take_no,
+                sql = """insert into clips(id,experiment_id,intended_emotion,take_no,
                     tagged_text,char_count,model,sdk_version,status,active)
-                    values(?,?,?,?,?,?,?,?,?,?)""",
+                    values(?,?,?,?,?,?,?,?,?,?)"""
+                args = (
                     cid,
                     eid,
                     e,
                     n,
                     tagged,
                     len(tagged),
-                    lab.PUBLIC_MODEL if data.live else "Mock",
+                    lab.PUBLIC_MODEL,
                     lab.version("sarvamai"),
                     "queued",
                     True,
                 )
-                if imported is not None:
-                    row, raw = imported[n - 1]
-                    path = store.put(cid, raw)
-                    store.execute(
-                        db,
-                        """update clips set status='ready', audio_path=?,duration=?,
-                       latency_ms=?,request_id=?,warnings=? where id=?""",
-                        path,
-                        lab.inspect_audio(raw),
-                        row["latency_ms"],
-                        row["request_id"],
-                        json.dumps(row["warnings"]),
-                        cid,
-                    )
+                if imported is None:
+                    pending.append(args)
+                    continue
+                store.execute(db, sql, *args)
+                row, raw = imported[n - 1]
+                path = store.put(cid, raw)
+                store.execute(
+                    db,
+                    """update clips set status='ready', audio_path=?,duration=?,
+                   latency_ms=?,request_id=?,warnings=? where id=?""",
+                    path,
+                    lab.inspect_audio(raw),
+                    row["latency_ms"],
+                    row["request_id"],
+                    json.dumps(row["warnings"]),
+                    cid,
+                )
+        if pending:
+            cursor = db.cursor()
+            cursor.executemany(sql.replace("?", "%s") if store.REMOTE else sql, pending)
     return eid
 
 
@@ -220,9 +224,13 @@ def one(cid):
     return rows[0]
 
 
-def library():
+def library(eid=None):
+    query = SELECT + "where not e.is_mock "
+    if eid:
+        query += "and e.id=? "
     rows = store.rows(
-        SELECT + "order by e.created_at desc,c.intended_emotion,c.take_no"
+        query + "order by e.created_at desc,c.intended_emotion,c.take_no",
+        *([eid] if eid else []),
     )
     for r in rows:
         for field in ("flags", "warnings"):
@@ -239,7 +247,13 @@ def library():
 
 def generate(cid, paid):
     r = one(cid)
-    if not r["is_mock"] and (not enabled("TTS") or not paid or r["source"] != "studio"):
+    if (
+        r["is_mock"]
+        or not lab.MODEL
+        or not enabled("TTS")
+        or not paid
+        or r["source"] != "studio"
+    ):
         raise HTTPException(403, "Live generation requires confirmation.")
     if not store.write(
         "update clips set status='generating' where id=? and status in ('queued','failed')",
@@ -251,26 +265,23 @@ def generate(cid, paid):
     meta = {"attempts": 0, "started": now()}
     try:
         warnings, request_id = [], None
-        if r["is_mock"]:
-            raw = lab.placeholder(r["take_no"])
-        else:
-            client = lab.SarvamAI(
-                api_subscription_key=os.environ["SARVAM_API_KEY"], timeout=90
-            )
-            result = lab.convert(
-                client,
-                dict(
-                    text=r["tagged_text"],
-                    language_code=r["language"],
-                    speaker=r["voice"],
-                    model=lab.MODEL,
-                    output_audio_codec="wav",
-                ),
-                meta,
-                first=True,
-            )
-            warnings, request_id = result.warnings or [], result.request_id
-            raw = base64.b64decode(result.audios[0], validate=True)
+        client = lab.SarvamAI(
+            api_subscription_key=os.environ["SARVAM_API_KEY"], timeout=90
+        )
+        result = lab.convert(
+            client,
+            dict(
+                text=r["tagged_text"],
+                language_code=r["language"],
+                speaker=r["voice"],
+                model=lab.MODEL,
+                output_audio_codec="wav",
+            ),
+            meta,
+            first=True,
+        )
+        warnings, request_id = result.warnings or [], result.request_id
+        raw = base64.b64decode(result.audios[0], validate=True)
         duration = lab.inspect_audio(raw)
         path = store.put(cid, raw)
         err = None
@@ -292,34 +303,32 @@ def generate(cid, paid):
         json.dumps(history),
         cid,
     )
-    return {"error": err}
+    return {
+        "error": err,
+        "duration": duration,
+        "latency_ms": ms,
+        "request_id": request_id,
+        "warnings": [clean(w) for w in warnings],
+    }
 
 
 def transcribe(cid, paid):
     r = one(cid)
     if r["status"] != "ready" or r["duration"] > 30:
         raise HTTPException(422, "Choose a ready clip up to 30 seconds.")
-    if not r["is_mock"] and (not paid or not enabled("STT")):
+    if r["is_mock"] or not paid or not enabled("STT"):
         raise HTTPException(403, "Live transcription disabled or not confirmed.")
     try:
-        if r["is_mock"]:
-            tokens = words(r["sentence"])
-            text = (
-                " ".join(tokens[:-1] or tokens) if r["take_no"] == 2 else r["sentence"]
-            )
-            if r["take_no"] == 3:
-                text += " ஆ"
-        else:
-            client = lab.SarvamAI(
-                api_subscription_key=os.environ["SARVAM_API_KEY"], timeout=90
-            )
-            text = client.speech_to_text.transcribe(
-                file=("clip.wav", store.get(cid), "audio/wav"),
-                model="saaras:v4",
-                mode="verbatim",
-                language_code=r["language"],
-                request_options={"max_retries": 0},
-            ).transcript
+        client = lab.SarvamAI(
+            api_subscription_key=os.environ["SARVAM_API_KEY"], timeout=90
+        )
+        text = client.speech_to_text.transcribe(
+            file=("clip.wav", store.get(cid), "audio/wav"),
+            model="saaras:v4",
+            mode="verbatim",
+            language_code=r["language"],
+            request_options={"max_retries": 0},
+        ).transcript
         if not text.strip():
             raise ValueError()
     except Exception:
@@ -333,4 +342,5 @@ def transcribe(cid, paid):
         bool(compare(r["sentence"], text)["missing"]),
         cid,
     )
-    return {"error": None}
+    text = clean(text)
+    return {"error": None, "transcript": text, **compare(r["sentence"], text)}

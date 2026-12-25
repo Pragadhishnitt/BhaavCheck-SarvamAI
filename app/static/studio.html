@@ -1,79 +1,85 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="/static/icon.svg">
-<title>BhaavCheck · Experiment Studio</title>
-<link rel="stylesheet" href="/static/style.css">
+<title>BhaavCheck · Voice studio</title>
 <link rel="stylesheet" href="/static/studio.css">
-<header><div class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#f25927"/><path d="M8 16v4m5-9v15m5-19v22m5-17v12m5-9v6" stroke="white" stroke-width="2.8" stroke-linecap="round"/></svg>BhaavCheck</div><a href="/">Listening lab ↗</a><button id="logout" hidden>Sign out</button></header>
-<main>
+<script defer src="/static/studio.js"></script>
+</head>
+<body>
+<header><div class="wrap top">
+<a href="/admin" class="brand"><img src="/static/icon.svg" width="35" height="35" alt="">BhaavCheck</a>
+<nav hidden><button data-tab="library">Library</button><button data-tab="queue">Review <span id="count"></span></button><button data-tab="new">Create</button></nav>
+<button id="logout" hidden>Sign out ↗</button>
+</div></header>
+<main class="wrap">
 <form id="login" class="panel" hidden>
-<div class="eyebrow">PRIVATE WORKSPACE</div><h1>Experiment <em>Studio</em></h1>
+<div class="kicker">PRIVATE WORKSPACE</div><h1>Voice <em>studio</em></h1>
 <label>Admin password<input id="password" type="password" autocomplete="current-password" required></label>
-<button>Sign in →</button>
+<button class="primary">Sign in →</button>
 </form>
+<p id="loading" role="status">Opening your studio…</p>
 <div id="work" hidden>
-<div class="intro"><div><div id="location"></div>
-<h1>Experiment <em>Studio</em></h1></div>
-<div id="stats"></div></div>
-<nav><button data-tab="new">New experiment</button><button data-tab="library">Audio library</button><button data-tab="queue">Review queue</button></nav>
-<div id="new">
-<form id="setup" class="panel">
-<div class="bar"><strong><label for="sentence">What should the voice say?</label></strong><small id="length"></small></div>
-<textarea id="sentence" required rows="3" maxlength="500" lang="ta" placeholder="இங்கே ஒரு வாக்கியத்தை எழுதுங்கள்…"></textarea>
-<button type="button" id="sample" class="link">Try a sample sentence ↗</button>
+<div id="progress" role="status" hidden></div>
+<section id="library">
+<div class="intro"><div><h1>Your <em>recordings</em></h1><p id="stats"></p></div>
+<button class="primary" data-tab="new">＋ New experiment</button></div>
+<div class="split">
+<aside id="libraryList"><div class="between"><h2>Experiments</h2><button id="refresh" title="Refresh library" aria-label="Refresh library">↻</button></div>
+<input type="search" id="search" aria-label="Search experiments" placeholder="Search sentences or voices">
+<div class="filters"><select id="emotion" aria-label="Emotion"></select><select id="state" aria-label="Status"><option value="">All takes</option><option>Flagged</option><option>Pending</option><option>Reviewed</option><option>Inactive</option><option>Failed</option><option>Queued</option></select></div>
+<div id="batches"></div>
+</aside>
+<div id="experiment" class="panel" aria-live="polite"></div>
+</div>
+</section>
+<section id="new" hidden>
+<div class="intro"><div><h1>New <em>experiment</em></h1><p>Compare how one voice delivers the same line.</p></div></div>
+<form id="setup">
+<div class="panel">
+<div class="between"><label for="sentence">Study sentence</label><small id="length"></small></div>
+<textarea id="sentence" required rows="3" lang="ta" placeholder="தமிழில் ஒரு வாக்கியத்தை எழுதுங்கள்…"></textarea>
+<div class="between"><small>Tamil script · one line</small><button type="button" id="sample" class="link">Use sample ↗</button></div>
 <div class="fields">
 <label>Language<select id="language"><option value="ta-IN">Tamil · தமிழ்</option></select></label>
 <label>Voice<select id="voice"></select></label>
 <label>Takes per emotion<select id="takes"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
 </div>
-<div class="bar"><strong>How should it sound?</strong><button type="button" id="all" class="link">Select all</button></div>
+<div class="between"><b>Emotions</b><button type="button" id="all" class="link">Select all</button></div>
 <div id="emotions" class="choices"></div>
-<p>Neutral uses the same words without an emotion tag.</p>
-</form>
-<aside class="panel">
-<div class="preview"><div class="eyebrow">YOUR BATCH</div><canvas id="wave" width="680" height="180" aria-hidden="true"></canvas></div>
+<p>Neutral leaves out the emotion tag.</p>
+</div>
+<aside class="panel summary">
+<div class="kicker">LIVE GENERATION</div>
 <h2 id="total"></h2>
-<label>Generation<select id="mode"><option value="mock">Mock · offline tones</option></select></label>
-<label class="inline"><input type="checkbox" id="stt" checked> Include transcription</label>
-<div id="cost"></div>
+<p id="cost"></p>
+<label id="sttLabel" hidden><input type="checkbox" id="stt"> Transcribe each take</label>
 <p id="explain"></p>
-<button form="setup" id="run">Generate mock takes →</button>
-<progress id="progress" value="0" hidden></progress>
+<button class="primary" id="run">Review &amp; generate →</button>
 </aside>
+</form>
+</section>
+<section id="queue" hidden>
+<div class="intro"><div><h1>Review <em>takes</em></h1><p>Listen for pronunciation, unexpected sounds and delivery.</p></div><select id="scope" aria-label="Review experiment"></select></div>
+<div id="reviewItem"></div>
+</section>
+<footer><span id="storage"></span><span>AI voices · Sarvam's latest TTS model</span></footer>
 </div>
-<div id="collection" hidden>
-<div class="tools">
-<input type="search" id="search" placeholder="Search sentences" aria-label="Search sentences">
-<button id="toggle" aria-expanded="false">Filters ＋</button></div><div class="filters" hidden>
-<select id="lang" aria-label="Language"><option value="">All languages</option><option value="ta-IN">Tamil</option></select>
-<select id="voices" aria-label="Voice"></select>
-<select id="emotion" aria-label="Emotion"></select>
-<select id="state" aria-label="Status"><option value="">All statuses</option><option>ready</option><option>queued</option><option>failed</option><option>generating</option><option>inactive</option></select>
-<select id="type" aria-label="Source"><option value="">All audio</option><option>Mock</option><option>Live</option></select>
-<select id="review" aria-label="Review"><option value="">Any review</option><option>Pending</option><option>Reviewed</option><option>Flagged</option></select>
-</div>
-<div class="bar"><span id="matches"></span><button id="import" class="link" hidden>Import latest local takes</button></div>
-<div id="cards"></div>
-</div>
-</div>
-<div id="message" role="status"></div>
 </main>
-<template id="clip">
-<article>
-<div class="title"><strong></strong><span></span></div>
-<div class="sound"><button class="listen" aria-label="Play or pause">▶</button><canvas></canvas><time></time></div>
-<div class="meta"></div><div class="warning"></div>
-<div class="controls"></div>
-<details><summary>Transcript &amp; review</summary>
-<div class="compare"></div>
-<div class="flags"></div>
-<textarea rows="2" maxlength="2000" placeholder="What did you hear?" aria-label="Review notes"></textarea>
-<label class="inline"><input type="checkbox" class="done"> Mark reviewed</label>
-<button class="save">Save review</button>
-</details>
-</article>
+<dialog id="confirm">
+<div class="kicker">CREDIT CHECK</div>
+<h2 id="confirmTitle"></h2><p id="confirmText"></p>
+<div class="between"><button id="cancel">Cancel</button><button id="approve" class="primary"></button></div>
+</dialog>
+<div id="message" role="status" hidden></div>
+<template id="player">
+<div class="track">
+<button class="listen" aria-label="Play">▶</button>
+<strong></strong>
+<div class="wave"><canvas width="700" height="104"></canvas><input type="range" min="0" value="0" step=".01"></div>
+<time></time>
+</div>
 </template>
-<script src="/static/studio.js"></script>
-</html>
+</body></html>

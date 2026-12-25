@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 import subprocess
@@ -66,8 +67,29 @@ def test_logout(owner):
     assert owner.get(API + "library").status_code == 401
 
 
-def test_batch(owner):
-    assert owner.post(API + "experiments", json=DATA).is_success
+@pytest.fixture
+def batch(owner, monkeypatch):
+    monkeypatch.setenv("STUDIO_LIVE_TTS", "true")
+    monkeypatch.setenv("STUDIO_LIVE_STT", "true")
+    sdk = Mock()
+    monkeypatch.setattr(lab, "SarvamAI", sdk)
+    sdk.return_value.text_to_speech.convert.return_value = SimpleNamespace(
+        warnings=[], request_id="fixture", audios=[base64.b64encode(lab.placeholder(1))]
+    )
+    sdk.return_value.speech_to_text.transcribe.side_effect = [
+        SimpleNamespace(transcript=t)
+        for t in [DATA["sentence"], "இது ஒரு", "இது ஒரு சோதனை ஆ"] * 5
+    ]
+    assert owner.post(API + "experiments", json=DATA).status_code == 422
+    response = owner.post(
+        API + "experiments", json=dict(DATA, live=True, confirm_calls=15)
+    )
+    assert len(response.json()["clips"]) == 15
+    sdk.assert_not_called()
+    return sdk
+
+
+def test_batch(owner, batch):
     clips = owner.get(API + "library").json()["clips"]
     assert len(clips) == 15
     for c in clips:
@@ -75,11 +97,11 @@ def test_batch(owner):
             c["intended_emotion"] != "neutral"
         )
         route = API + "clips/" + c["id"]
-        assert owner.post(route + "/generate").json()["error"] is None
-        assert owner.post(route + "/generate").status_code == 409
+        assert owner.post(route + "/generate?paid=true").json()["error"] is None
+        assert owner.post(route + "/generate?paid=true").status_code == 409
         assert owner.get(route + "/audio").content.startswith(b"RIFF")
-        assert owner.post(route + "/transcribe").json()["error"] is None
-    lab.SarvamAI.assert_not_called()
+        assert owner.post(route + "/transcribe?paid=true").json()["error"] is None
+    assert batch.return_value.text_to_speech.convert.call_count == 15
     clips = owner.get(API + "library").json()["clips"]
     assert sum(bool(c["missing"]) for c in clips) == 5
     assert sum(bool(c["extra"]) for c in clips) == 5
@@ -98,10 +120,9 @@ def test_batch(owner):
     assert owner.post(API + "experiments", json=DATA).status_code == 403
 
 
-def test_retry(owner, monkeypatch):
-    owner.post(API + "experiments", json=DATA)
+def test_retry(owner, monkeypatch, batch):
     c = studio.library()[0]
-    route = API + "clips/" + c["id"] + "/generate"
+    route = API + "clips/" + c["id"] + "/generate?paid=true"
     with monkeypatch.context() as m:
         m.setattr(store, "put", Mock(side_effect=OSError("test-model-alias")))
         assert owner.post(route).json()["error"]
@@ -208,3 +229,28 @@ def test_confidentiality():
     assert not any(
         f.startswith(("experiments/", ".env/")) or f == ".env" for f in files
     )
+
+
+def test_local_owner_controls(owner, monkeypatch):
+    lab.generate(True)
+    root = lab.DATA / "live"
+    (lab.DATA / "mock").rename(root)
+    folder = root / json.loads((root / "latest.json").read_text())
+    manifest = folder / "manifest.json"
+    batch = json.loads(manifest.read_text())
+    batch["is_mock"] = False
+    manifest.write_text(json.dumps(batch))
+    monkeypatch.setattr(store, "REMOTE", True)
+    monkeypatch.setattr(
+        store, "connection", Mock(side_effect=AssertionError("local only"))
+    )
+    item = owner.get(API + "local").json()[0]
+    route = API + "clips/" + item["id"]
+    assert owner.get(route + "/audio").content.startswith(b"RIFF")
+    review = dict(flags=["Unexpected sound"], notes="check", reviewed=True)
+    assert owner.put(route + "/review", json=review).is_success
+    assert owner.put(route + "/active?active=false").is_success
+    saved = owner.get(API + "local").json()[0]
+    assert saved["notes"] == "check" and not saved["active"] and saved["reviewed"]
+    assert owner.get(API + "clips/local-123/audio").status_code == 404
+    lab.SarvamAI.assert_not_called()
