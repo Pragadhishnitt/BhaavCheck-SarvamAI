@@ -27,6 +27,8 @@ Start with Tamil (`ta-IN`). Adding Hindi (`hi-IN`) must need only new config and
 | Text to speech | `Sarvam's latest TTS model` | Generate takes |
 | Speech to text | `saaras:v4` | Transcribe takes to flag possible missing words |
 | Chat | `sarvam-105b` | Split a scene by speaker and suggest tags |
+| Sarvam Prism | Decisions API, choice | Screen untagged sentences for emotional cues (planned) |
+| Mayura | `mayura:v1` | Draft paired Tamil and Hindi study content from English (planned) |
 
 Install `sarvamai==0.1.54a1` (exact version). Check method signatures and model names for speech to text and chat against https://docs.sarvam.ai and the installed SDK. Do not guess them.
 
@@ -48,6 +50,8 @@ response = client.text_to_speech.convert(
 
 ## 5. Configuration
 `.env` (never committed; provide `.env.example`): `SARVAM_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `ADMIN_PASSWORD`, `SESSION_SECRET`, `MOCK_SARVAM`.
+
+For hosted Milestone 2 verification, set `DATABASE_URL` to the private PostgreSQL URI for the same project as Storage. Use Direct connection on port 5432 when reachable, otherwise the shared Session pooler on 5432. Keep the current Psycopg adapter off the shared Transaction pooler. Enable `STUDIO_BACKEND=supabase` only for the hosted library and keep both studio live switches false for mock verification.
 
 With `MOCK_SARVAM=true`, return placeholder WAV files and fake transcripts so everything can be built and tested without credits. Mark mock rows and exclude them from results.
 
@@ -111,7 +115,7 @@ Ask `sarvam-105b` for JSON only: `[{"speaker": "", "text": "", "emotion": "happy
 | 25 Dec | Scaffold, config, mock mode, one script generating 3 real Tamil takes | Owner has listened to them |
 | 26 Dec | Database, storage, admin, study generation, transcript check | Clips saved with metadata |
 | 27 Dec | Voting page and deploy | A phone vote is recorded |
-| 28 Dec | Results, fading, scene mode with 105B, scene voting | Findings render |
+| 28 Dec | Results, fading, scene mode with 105B, scene voting, Prism and Mayura study pilot (§15) | Findings render and paired drafts can be reviewed |
 | 29 Dec | Stitching, export, README, polish | Full demo runs on the live URL |
 
 If behind, drop 105B suggestions first, then fading. Never drop voting, results or the blind rule.
@@ -141,3 +145,16 @@ If behind, drop 105B suggestions first, then fading. Never drop voting, results 
 - Keep a separate experiment record for shared settings. Join it to clips and owner reviews. Use opaque WAV filenames and private storage. Local SQLite and files are the default. Hosted PostgreSQL and private object storage require explicit configuration.
 - Simulated transcription can demonstrate missing and additional words. Live transcription uses verbatim mode. Discrepancies are prompts for human review. Owner flags and notes, including unexpected sounds, never enter listener statistics.
 - Live STT, live TTS, local import and remote storage are separate choices. Keep owner review endpoints private and remove them from any future public voting deployment. No external submission or sharing in Milestone 2.
+
+
+## 15. Milestone 4 study pilot — Prism and Mayura
+
+These are planned integrations. Milestone 2 completion remains independent of both. Preserve the existing Tamil-only flow.
+
+- **Mayura** — Start with a neutral English reference. Generate editable Tamil and Hindi drafts separately. For an existing Tamil sentence, preserve the original, review a Tamil-to-English translation, then translate that reference into Hindi. Require native review of meaning, naturalness and emotional neutrality for each final study sentence. Keep a shared pair ID, language, draft, approved wording and approval status.
+- **Prism** — Check each distinct language and final sentence once before synthesis. Send only the untagged text and language, without audio, intended emotion or listener answers. Ask which cue the words alone suggest using happy, sad, angry, fear or no clear cue. Save the choice and option probabilities. Surface emotional cues for human review. Editing a sentence invalidates its check and approval.
+- **Admin and privacy** — Show separate per-product call counts and require explicit confirmation before external requests. Use offline fixtures in mock mode. Verify current API contracts before implementation. Keep these outputs out of voting payloads. Failed checks remain visibly unchecked and can be retried independently.
+- **Results** — Show the text cue beside the requested performance and listener distribution for approved pairs, split by language and voice. Keep model predictions out of vote counts and recognition rates. Report small samples and possible translation or voice effects.
+- **Acceptance** — Test one approved Tamil/Hindi pair, a flagged draft, an edited translation, unavailable services and an unchanged sentence reused across takes. Verify no duplicate screening, no unapproved translations entering study generation and no leaks to blind listeners.
+
+Public references: [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism) and [Mayura](https://docs.sarvam.ai/api/api-guides-tutorials/models/mayura).
