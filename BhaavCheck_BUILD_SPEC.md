@@ -7,7 +7,7 @@ Solo entry for the Sarvam Year-End Hackathon, Beta Testers track. Submission clo
 
 BhaavCheck answers: **do native listeners hear the emotion that Sarvam's latest TTS model was told to perform?** It collects blind votes, reports findings, and stitches the best-voted takes into one audio scene.
 
-Start with Tamil (`ta-IN`). Adding Hindi (`hi-IN`) must need only new config and content.
+Start with Tamil (`ta-IN`). Plan for Telugu (`te-IN`), Hindi (`hi-IN`), Malayalam (`ml-IN`) and Kannada (`kn-IN`) using language configuration and reviewed content. Verify voice compatibility per language before collecting votes.
 
 ## 2. Two modes
 - **study**: neutral sentences whose words do not reveal the emotion. Feeds the findings.
@@ -28,7 +28,7 @@ Start with Tamil (`ta-IN`). Adding Hindi (`hi-IN`) must need only new config and
 | Speech to text | `saaras:v4` | Transcribe takes to flag possible missing words |
 | Chat | `sarvam-105b` | Split a scene by speaker and suggest tags |
 | Sarvam Prism | Decisions API, choice | Screen untagged sentences for emotional cues (planned) |
-| Mayura | `mayura:v1` | Draft paired Tamil and Hindi study content from English (planned) |
+| Mayura | `mayura:v1` | Prepare editable study text from English or Tamil for five languages (planned) |
 
 Install `sarvamai==0.1.54a1` (exact version). Check method signatures and model names for speech to text and chat against https://docs.sarvam.ai and the installed SDK. Do not guess them.
 
@@ -70,9 +70,12 @@ Save failed generations too, with the error.
 - Show the number of API calls before generating.
 
 ### `/vote?lang=ta`
+
+Share a form link per language (`ta`, `te`, `hi`, `ml`, `kn`). Serve only reviewed, active, non-mock clips in the selected language. Enable each language once its content and check are ready.
+
 1. Consent line: AI-generated voices; we store a nickname and your answers.
 2. Nickname, first language, device.
-3. Language check: play a human-recorded Tamil sentence (file supplied by the owner) and ask its meaning, four choices. Keep listeners who fail out of the results.
+3. Language check: play a human-recorded sentence in the selected language (file supplied by the owner) and ask its meaning, four choices. Keep listeners who fail out of the results.
 4. 12 clips, fewest votes first, shuffled. One at a time, replay allowed.
 5. Options: Happy, Sad, Angry, Fear, Neutral or can't tell. Optional flags: robotic, wrong word.
 6. For long clips ask: "What emotion do you hear at the END?"
@@ -122,7 +125,7 @@ If behind, drop 105B suggestions first, then fading. Never drop voting, results 
 
 ## 12. Owner tasks (ask, don't invent)
 - Confirm access and check credit use after the first calls.
-- Supply Tamil sentences checked by a native speaker, and the language-check recording and answers.
+- Arrange native review of each language and supply its language-check recording and answers.
 - Create Supabase and Render accounts and set secrets.
 - Check the hackathon's beta rules before sharing generated clips publicly.
 - Commit daily, post twice, send the product feedback form, submit.
@@ -151,10 +154,11 @@ If behind, drop 105B suggestions first, then fading. Never drop voting, results 
 
 These are planned integrations. Milestone 2 completion remains independent of both. Preserve the existing Tamil-only flow.
 
-- **Mayura** — Start with a neutral English reference. Generate editable Tamil and Hindi drafts separately. For an existing Tamil sentence, preserve the original, review a Tamil-to-English translation, then translate that reference into Hindi. Require native review of meaning, naturalness and emotional neutrality for each final study sentence. Keep a shared pair ID, language, draft, approved wording and approval status.
+- **Mayura** — Admin translation drafts only. Support English or Tamil input and any subset of the five study languages. Translate untagged English directly into each selected language. Preserve Tamil input verbatim. If other languages are selected, translate Tamil to English once, review the reference, then translate it into each selected non-Tamil language. Both full workflows require five translation calls per sentence before retries. Native text entry bypasses translation. Cache approved drafts across emotions and takes.
+- **Review and generation** — Let a native speaker edit and approve each draft for meaning, naturalness and emotional neutrality. Keep the source, reference, language, approved text and shared group ID. Apply emotion tags only during synthesis. Allow different sentences and emotions per language. Compare languages on matched content only. No translation calls during voting.
 - **Prism** — Check each distinct language and final sentence once before synthesis. Send only the untagged text and language, without audio, intended emotion or listener answers. Ask which cue the words alone suggest using happy, sad, angry, fear or no clear cue. Save the choice and option probabilities. Surface emotional cues for human review. Editing a sentence invalidates its check and approval.
 - **Admin and privacy** — Show separate per-product call counts and require explicit confirmation before external requests. Use offline fixtures in mock mode. Verify current API contracts before implementation. Keep these outputs out of voting payloads. Failed checks remain visibly unchecked and can be retried independently.
 - **Results** — Show the text cue beside the requested performance and listener distribution for approved pairs, split by language and voice. Keep model predictions out of vote counts and recognition rates. Report small samples and possible translation or voice effects.
-- **Acceptance** — Test one approved Tamil/Hindi pair, a flagged draft, an edited translation, unavailable services and an unchanged sentence reused across takes. Verify no duplicate screening, no unapproved translations entering study generation and no leaks to blind listeners.
+- **Acceptance** — Test both input paths across all five languages, Tamil-only bypass, language-specific voting links, a flagged draft, an edited translation, unavailable services and an unchanged sentence reused across takes. Verify no duplicate screening, no unapproved translations entering study generation and no leaks to blind listeners.
 
 Public references: [Prism](https://docs.sarvam.ai/api/token-factory/models/sarvam-prism) and [Mayura](https://docs.sarvam.ai/api/api-guides-tutorials/models/mayura).
