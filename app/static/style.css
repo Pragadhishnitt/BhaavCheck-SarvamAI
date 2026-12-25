@@ -1,0 +1,43 @@
+*{box-sizing:border-box}
+:root{--ink:#202444;--orange:#dc461a;--line:#e6e3db}
+body{margin:0;color:var(--ink);background:radial-gradient(ellipse at top right,#ffe9d7,transparent 48%),#faf8f2;font:16px/1.5 system-ui,sans-serif;min-height:100vh}
+header,.brand,.bar,.actions,footer,.row{display:flex;align-items:center;justify-content:space-between}
+header{padding:24px 6vw;border-bottom:1px solid #26244016}
+.brand{font-size:23px;font-weight:750;letter-spacing:-1px;gap:10px}
+#badge{padding:6px 13px;border:1px solid #dbb899;background:#ffefd9;border-radius:30px;color:#83421b;font-size:13px;font-weight:600}
+main{max-width:842px;padding:clamp(32px,6vh,76px) 20px 28px;margin:auto}
+.eyebrow,.bar{font:bold 12px/1.6 monospace;letter-spacing:1.7px;text-transform:uppercase}
+.eyebrow{color:#ac3714}
+b{margin:0 7px}
+h1{font:normal clamp(36px,8vw,80px)/1.02 Georgia,serif;letter-spacing:-.055em;margin:16px 0}
+em{color:var(--orange)}
+p,small,footer,#count,time{color:#636578}
+p{margin:0 0 30px;font-size:17px}
+section{background:#fffefa;border:1px solid var(--line);border-radius:22px;box-shadow:0 10px 35px #36241808;padding:0 30px;margin-top:20px}
+.bar,.actions{padding:20px 0;gap:14px}
+.row,.actions{border-top:1px solid var(--line)}
+.row{gap:22px;height:92px}
+.row strong{font:normal 28px Georgia;width:24px}
+button{border:none;color:white;background:var(--ink);font:bold 14px system-ui;cursor:pointer}
+button:disabled{background:#e8e7e3;color:#676777;cursor:default}
+.play{border-radius:50%;width:46px;height:46px;font-size:17px}
+button:enabled:hover,.playing .play{background:var(--orange)}
+.track{position:relative;flex:1;height:52px}
+canvas,input{position:absolute;width:100%;height:100%;margin:0}
+input{opacity:0;cursor:pointer}
+.track:focus-within,button:focus-visible{outline:3px solid var(--orange);outline-offset:3px}
+time{font:14px monospace}
+.check{width:18px;color:#147355;font-weight:bold}
+#reveal{padding:14px 20px;border-radius:12px}
+#reveal span{margin-left:12px}
+footer{font-size:13px;margin:20px 2px}
+#details{padding:24px;overflow-wrap:anywhere}
+#records div{padding:12px 0;border-top:1px solid var(--line);font-size:14px}
+@media(max-width:600px){
+header{padding:18px}.brand{font-size:19px;gap:6px}
+main{padding:36px 14px}section{padding:0 14px}
+.row{gap:9px;height:80px}.row strong{width:18px;font-size:23px}
+.bar,.eyebrow{font-size:11px;letter-spacing:1px}
+.actions{flex-direction:column}#reveal{width:100%}
+footer{font-size:11px}p{font-size:15px}time{font-size:12px}
+}
