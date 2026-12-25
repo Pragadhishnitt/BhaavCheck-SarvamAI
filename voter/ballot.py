@@ -1,6 +1,7 @@
 """Private voter configuration and infrastructure. No owner or synthesis imports."""
 
 import hmac
+import secrets
 import logging
 import re
 from urllib.parse import urlparse
@@ -17,12 +18,13 @@ from fastapi import HTTPException
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StrictBool, StringConstraints, model_validator
 from typing import Annotated, Literal
 
 # Vercel's development runner enables INFO logs including HTTP query strings.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 RoundSize = Literal[12, 15]
+CHECK_COUNT = 2
 LANGUAGES = {
     "ta": ("Tamil", "தமிழ்"),
     "hi": ("Hindi", "हिन्दी"),
@@ -41,15 +43,36 @@ Choice = Annotated[
 ]
 
 
-class Study(BaseModel, extra="forbid"):
-    clips: list[Identifier] = Field(min_length=1, max_length=100)
-    recording: Identifier
+class Question(BaseModel, extra="forbid"):
+    question: Choice
     choices: list[Choice] = Field(min_length=4, max_length=4)
     answer: int = Field(ge=0, le=3, strict=True)
-    human_reviewed: bool
+
+    @model_validator(mode="after")
+    def distinct_options(self):
+        if len({" ".join(c.casefold().split()) for c in self.choices}) != 4:
+            raise ValueError("Provide four different choices.")
+        return self
+
+
+class ListeningCheck(Question):
+    recording: Identifier
+
+
+class Study(BaseModel, extra="forbid"):
+    clips: list[Identifier] = Field(min_length=1, max_length=100)
+    checks: list[ListeningCheck] = Field(min_length=4, max_length=8)
+    human_reviewed: StrictBool
     language: str = "ta"
     scene: Identifier | None = None
     per_listener: RoundSize = 12
+
+    @model_validator(mode="after")
+    def distinct_material(self):
+        ids = self.clips + [item.recording for item in self.checks]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Each recording must be distinct.")
+        return self
 
     @property
     def size(self):
@@ -57,10 +80,12 @@ class Study(BaseModel, extra="forbid"):
             return min(self.per_listener, len(self.clips))
         return self.per_listener
 
-    def manifest_json(self):
-        # Keep existing 12-clip cohorts and their signed cookies stable.
-        exclude = {"per_listener"} if self.per_listener == 12 else None
-        return self.model_dump_json(exclude=exclude)
+    def draw_checks(self):
+        rng = secrets.SystemRandom()
+        return [
+            dict(pick=i, order=rng.sample(range(4), 4), step=secrets.token_hex(16))
+            for i in rng.sample(range(len(self.checks)), CHECK_COUNT)
+        ]
 
 
 def signing(purpose):
@@ -118,14 +143,8 @@ def configuration(lang="ta"):
                 manifest = row["manifest"] if row else ""
         study = Study.model_validate_json(manifest)
         study.language = lang
-        if (
-            len(study.clips) < study.size
-            or len(set(study.clips)) != len(study.clips)
-            or study.recording in study.clips
-            or len(set(c.casefold() for c in study.choices)) != 4
-            or not study.human_reviewed
-        ):
-            missing.append("distinct clips and reviewed human check")
+        if len(study.clips) < study.size or not study.human_reviewed:
+            missing.append("enough study clips and reviewed human checks")
     except ValueError:
         missing.append(f"valid {prefix}_STUDY")
     release = os.getenv(f"{prefix}_RELEASE")
@@ -164,7 +183,7 @@ def transaction():
         yield lambda sql, *args: db.execute(sql.replace("?", "%s"), args)
 
 
-def limit(request, sid, action):
+def network_scope(request):
     # Only enable this behind an ingress that appends the verified client address.
     addr = request.client.host
     if os.getenv("VERCEL") == "1":
@@ -174,6 +193,25 @@ def limit(request, sid, action):
         network = str(ip_network((ip, 64 if ip.version == 6 else 32), strict=False))
     except ValueError:
         raise HTTPException(503, "Network verification unavailable.")
+    return network
+
+
+def failure_bucket(network, lang, now):
+    return fingerprint(f"failed/{lang}/{network}/{int(now // 300)}")
+
+
+def record_failure(run, request, lang):
+    now = time()
+    run(
+        """insert into ballot_limits values(?,?,1) on conflict(bucket)
+        do update set hits=ballot_limits.hits+1""",
+        failure_bucket(network_scope(request), lang, now),
+        now + 300,
+    )
+
+
+def limit(request, sid, action, lang=None):
+    network = network_scope(request)
     cap, shared = {
         "join": (4, 60),
         "check": (6, 100),
@@ -185,6 +223,14 @@ def limit(request, sid, action):
     now = time()
     with transaction() as run:
         run("delete from ballot_limits where expires<=?", now)
+        # Slow bursts of failures without excluding existing shared-network sessions.
+        if action == "join":
+            recent = run(
+                "select hits from ballot_limits where bucket=?",
+                failure_bucket(network, lang, now),
+            ).fetchone()
+            if recent and recent["hits"] >= 6:
+                raise HTTPException(429, "Please wait five minutes before joining again.")
         for scope, maximum in [(network, shared), (sid, cap)]:
             key = fingerprint(f"{action}/{scope}/{int(now // 300)}")
             hits = run(

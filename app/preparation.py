@@ -2,6 +2,8 @@
 
 import base64
 import hashlib
+import io
+import wave
 import json
 import os
 import secrets
@@ -11,10 +13,10 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app import lab, store, studio
-from voter.ballot import LANGUAGES, RoundSize, Study
+from voter.ballot import LANGUAGES, ListeningCheck, Question, RoundSize, Study
 
 router = APIRouter()
 
@@ -408,6 +410,7 @@ def release_summaries():
                 pool_size=len(study.clips),
                 per_listener=study.per_listener,
                 round_size=study.size,
+                check_count=len(study.checks),
             )
         except ValueError:
             row["invalid"] = True
@@ -442,42 +445,60 @@ def preparation():
     )
 
 
-class Manifest(BaseModel):
-    language: str
-    choices: list[str]
-    answer: int
-    ids: list[str]
+class CheckUpload(Question):
     recording: str = Field(max_length=5400000)
-    human_reviewed: bool
+
+
+class Manifest(BaseModel, extra="forbid"):
+    language: str
+    checks: list[CheckUpload] | None = Field(default=None, min_length=4, max_length=8)
+    reuse_checks: StrictBool = False
+    ids: list[str]
+    human_reviewed: StrictBool
     scene: str | None = None
     per_listener: RoundSize = 12
+
+
+def prepare_checks(data):
+    if data.reuse_checks:
+        require(data.checks is None)
+        saved = one("select manifest from study_releases where language=?", data.language)
+        previous = Study.model_validate_json(saved["manifest"])
+        require(previous.language == data.language and previous.human_reviewed)
+        return previous.checks, []
+    require(data.checks and 4 <= len(data.checks) <= 8, "Provide four to eight human checks.")
+    checks, uploads, seen = [], [], set()
+    for item in data.checks:
+        raw = base64.b64decode(item.recording, validate=True)
+        require(len(raw) <= 4_000_000 and 0 < lab.inspect_audio(raw) <= 30,
+                "Each question needs a PCM WAV up to 30 seconds and 4 MB.")
+        with wave.open(io.BytesIO(raw)) as wav:
+            digest = hashlib.sha256(wav.readframes(wav.getnframes())).digest()
+        require(digest not in seen, "Use a different recording for each question.")
+        seen.add(digest)
+        key = uuid4().hex
+        checks.append(ListeningCheck(**item.model_dump(exclude={"recording"}), recording=key))
+        uploads.append((key,raw))
+    return checks, uploads
 
 
 @router.post("/release")
 def prepare(data: Manifest):
     require(store.REMOTE and data.language in LANGUAGES and data.human_reviewed)
-    key = uuid4().hex
     try:
+        checks, uploads = prepare_checks(data)
         study = Study(
             clips=data.ids,
-            choices=data.choices,
-            answer=data.answer,
-            recording=key,
+            checks=checks,
             human_reviewed=True,
             scene=data.scene,
             per_listener=data.per_listener,
             language=data.language,
         )
-        raw = base64.b64decode(data.recording, validate=True)
-        require(len(raw) <= 4000000 and 0 < lab.inspect_audio(raw) <= 30)
-    except Exception:
+    except (EOFError, ValueError, wave.Error):
         raise HTTPException(
-            422, "Check the PCM WAV, answers and selection of up to 100 clips."
-        )
-    require(
-        len(set(study.clips)) == len(study.clips)
-        and len({v.casefold() for v in study.choices}) == 4
-    )
+            422, "Check the PCM WAVs, questions, answers and selection of up to 100 clips."
+        ) from None
     require(
         len(study.clips) >= study.size,
         f"Select at least {study.size} reviewed clips for this round.",
@@ -494,12 +515,13 @@ def prepare(data: Manifest):
             and (study.scene or len({r["intended_emotion"] for r in rows}) >= 2),
             "Select approved, active clips for this study, with at least two emotions.",
         )
-    store.put(key, raw)
+    for key, raw in uploads:
+        store.put(key, raw)
     store.write(
         """insert into study_releases values(?,?,?) on conflict(language)
        do update set manifest=excluded.manifest,updated_at=excluded.updated_at""",
         data.language,
-        study.manifest_json(),
+        study.model_dump_json(),
         studio.now(),
     )
     return {"count": len(rows)}

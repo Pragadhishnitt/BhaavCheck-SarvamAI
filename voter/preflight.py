@@ -22,7 +22,9 @@ def main():
         ):
             print("Review the approved set before opening.")
             return 1
-        ballot.recording(study.recording)
+        print("Human prompts:", len(study.checks))
+        for check in study.checks:
+            ballot.recording(check.recording)
         for row in clips:
             ballot.recording(row["id"])
     except Exception:

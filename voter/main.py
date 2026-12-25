@@ -108,14 +108,14 @@ def context(request: Request, lang: str = "ta"):
     cohort = (
         release
         + ("-scene-" if study.scene else "-study-")
-        + b.fingerprint(study.manifest_json())
+        + b.fingerprint(study.model_dump_json())
     )
     cookie = cookie_name(cohort)
     sid = b.unpack(request.cookies.get(cookie), cookie, 86400)
     if request.url.path != "/api/state" and not sid:
         raise HTTPException(409, STALE)
     sid = sid or uuid4().hex
-    b.limit(request, sid, request.url.path.split("/")[2])
+    b.limit(request, sid, request.url.path.split("/")[2], lang)
     return sid, cohort, study
 
 
@@ -209,6 +209,14 @@ def count(run, sid):
     ]
 
 
+def current_check(row, study):
+    assigned = json.loads(row["choices"])
+    for index, item in enumerate(assigned):
+        if item["step"] == row["step"]:
+            return index, study.checks[item["pick"]], item["order"], assigned
+    raise HTTPException(409, STALE)
+
+
 def view(run, ctx):
     sid, cohort, study = ctx
     row = listener(run, ctx, lock=True)
@@ -224,9 +232,11 @@ def view(run, ctx):
     ticket = b.signing("audio").dumps([b.fingerprint(sid), row["step"]])
     common = dict(step=row["step"], audio="/api/audio/" + ticket, total=study.size)
     if not row["passed_check"]:
+        index, item, order, assigned = current_check(row, study)
         return dict(
-            stage="check",
-            choices=[study.choices[i] for i in json.loads(row["choices"])],
+            stage="check", number=index+1, checks=len(assigned),
+            question=item.question,
+            choices=[item.choices[i] for i in order],
             **common,
         )
     return dict(stage="vote", number=count(run, sid) + 1, **common)
@@ -265,8 +275,7 @@ def join(data: Join, ctx=Depends(context)):
         raise HTTPException(422, "Consent is required.")
     b.verify(data.token)
     sid, cohort, study = ctx
-    order = list(range(4))
-    secrets.SystemRandom().shuffle(order)
+    assigned = study.draw_checks()
     with b.transaction() as run:
         available(run, ctx)
         if not run(
@@ -282,8 +291,8 @@ def join(data: Join, ctx=Depends(context)):
             data.voice_professional,
             time(),
             b.fingerprint(data.token),
-            uuid4().hex,
-            json.dumps(order),
+            assigned[0]["step"],
+            json.dumps(assigned),
         ).rowcount:
             raise HTTPException(409, STALE)
         return view(run, ctx)
@@ -297,7 +306,8 @@ def audio(ticket: str, ctx=Depends(context)):
         raise HTTPException(409, STALE)
     with b.transaction() as run:
         row = listener(run, ctx, pair[1])
-    raw, duration = b.recording(row["current_clip"] or study.recording)
+    identifier = row["current_clip"] if row["passed_check"] else current_check(row, study)[1].recording
+    raw, duration = b.recording(identifier)
     with b.transaction() as run:
         listener(run, ctx, pair[1], lock=True)
         run(
@@ -324,16 +334,16 @@ class Vote(Answer):
 
 
 @app.post("/api/check")
-def check(data: Check, ctx=Depends(context)):
-    return advance(data, ctx)
+def check(data: Check, request: Request, ctx=Depends(context)):
+    return advance(data, ctx, request)
 
 
 @app.post("/api/vote")
-def vote(data: Vote, ctx=Depends(context)):
-    return advance(data, ctx)
+def vote(data: Vote, request: Request, ctx=Depends(context)):
+    return advance(data, ctx, request)
 
 
-def advance(data, ctx):
+def advance(data, ctx, request):
     sid, cohort, study = ctx
     with b.transaction() as run:
         row = listener(run, ctx, data.step, lock=True)
@@ -347,7 +357,18 @@ def advance(data, ctx):
             run("update listeners set early_attempts=early_attempts+1 where id=?", sid)
             return JSONResponse({"detail": "Listen to the full recording first."}, 425)
         if isinstance(data, Check):
-            if json.loads(row["choices"])[data.choice] != study.answer:
+            index, item, order, assigned = current_check(row, study)
+            missed = row["reason"] == "comprehension" or order[data.choice] != item.answer
+            if index + 1 < len(assigned):
+                # Rotate the ticket even on a miss. Never reveal which question failed.
+                run(
+                    """update listeners set step=?,reason=?,delivered_at=null,duration=null
+                    where id=?""",
+                    assigned[index+1]["step"], "comprehension" if missed else None, sid,
+                )
+                return view(run, ctx)
+            if missed:
+                b.record_failure(run, request, study.language)
                 run(
                     "update listeners set quality_status='excluded',reason='comprehension' where id=?",
                     sid,
