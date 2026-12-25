@@ -181,6 +181,12 @@ function releasePool(){
  const scenes=new Set(clips.filter(x=>x.scene_id&&x.language===lang).map(x=>x.scene_id))
  $('#releasePool').replaceChildren(new Option('Study',''),...[...scenes].map(x=>new Option('Scene · '+x.slice(0,8),x)))
  const saved=desk.releases.find(x=>x.language===lang.slice(0,2))
+ $('#showPilot').hidden=!saved?.check_count||!desk.pilots?.includes(saved.language)
+ const metrics=desk.pilot_counts?.find(x=>x.language===lang.slice(0,2))
+ $('#pilotMetrics').hidden=!metrics
+ $('#pilotProgress').textContent=metrics?
+  [metrics.joined+' joined',metrics.passed+' passed checks',metrics.finished+' finished',
+   quantity(metrics.votes,'vote')+' saved',metrics.failed+' failed checks',metrics.held+' held'].join(' · '):''
  if(!sameLanguage){
   $('#roundSize').value=draft?.size||String(saved?.per_listener||12)
   setupChecks(saved,lang,draft)
@@ -195,6 +201,56 @@ function releasePool(){
   $('#releaseItems').onchange()
  }
 }
+// Generate the QR locally. Keep the invitation out of the address bar, logs and DOM at rest.
+async function openPhonePilot(){
+ const lang=location.hash.match(/^#pilot-([a-z]{2})$/)?.[1]
+ if(!lang||$('#work').hidden||!data.languages[lang+'-IN'])return
+ $('#releaseLang').value=lang+'-IN'
+ await show('languages')
+ if(location.hash!=='#pilot-'+lang||tab!=='languages')return
+ $('[data-panel=launchPanel]').click()
+ const target=$('#showPilot').hidden?$('#launchPanel'):$('#showPilot')
+ target.scrollIntoView({block:target.id==='launchPanel'?'start':'center'})
+}
+window.addEventListener('hashchange',openPhonePilot)
+$('#showPilot').onclick=async()=>{
+ const btn=$('#showPilot'),dialog=$('#phonePilot'),canvas=$('#pilotCode')
+ const lang=$('#releaseLang').value,manual=$('#pilotManual')
+ btn.disabled=true
+ try{
+  const {matrix,link,size}=await api('pilot/'+lang.slice(0,2),{})
+  if(lang!==$('#releaseLang').value||$('#launchPanel').hidden||tab!=='languages')return
+  $('#pilotTitle').textContent=data.languages[lang].name+' · Private phone test'
+  $('#pilotSummary').textContent='Scan with your phone camera. The saved round has two listening questions and '+size+' clips.'
+  const scale=6,ctx=canvas.getContext('2d')
+  canvas.width=canvas.height=matrix.length*scale
+  ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height)
+  ctx.fillStyle='black'
+  matrix.forEach((row,y)=>row.forEach((bit,x)=>{if(bit)ctx.fillRect(x*scale,y*scale,scale,scale)}))
+  const copy=$('#copyPilot')
+  copy.onclick=async()=>{
+   try{
+    await navigator.clipboard.writeText(link)
+    if(dialog.open)$('#pilotStatus').textContent='Private link copied.'
+   }catch{
+    if(!dialog.open)return
+    manual.value=link;manual.hidden=false;manual.select()
+    $('#pilotStatus').textContent='Copy the selected private link.'
+   }
+  }
+  dialog.showModal()
+  const timeout=setTimeout(()=>dialog.close(),120000)
+  dialog.onclose=()=>{
+   clearTimeout(timeout)
+   canvas.width=canvas.height=0
+   manual.hidden=true;manual.value=''
+   copy.onclick=null;dialog.onclose=null
+   $('#pilotStatus').textContent=''
+  }
+ }finally{btn.disabled=false}
+}
+$('#hidePilot').onclick=()=>$('#phonePilot').close()
+window.addEventListener('pagehide',()=>$('#phonePilot').close())
 function roundInfo(count){
  const requested=Number($('#roundSize').value)
  const size=$('#releasePool').value?Math.min(count,requested):requested

@@ -105,10 +105,14 @@
 <div id="listeningList"></div>
 </div>
 <div id="launchPanel" class="panel stack" hidden>
-<h2>Prepare a private round</h2>
+<div class="between pilotHeading"><h2>Prepare a private round</h2>
+<button id="showPilot" type="button" class="primary" hidden>Test on phone</button></div>
 <p>Choose up to 100 reviewed recordings. Each listener gets a mix of distinct clips, favoring clips with fewer completed votes. Close any active round before replacing it.</p>
 <div class="fields"><label>Language<select id="releaseLang"></select></label><label>Pool<select id="releasePool"></select></label>
 <label>Clips per listener<select id="roundSize" aria-describedby="roundSummary"><option value="12">12 clips</option><option value="15">15 clips</option></select></label></div>
+<div id="pilotMetrics" hidden><b>Private study pilots</b>
+<p id="pilotProgress" role="status"></p>
+<small>All saved rounds for this language, including unfinished sessions. Excluded from public results. Use Refresh reviews to update.</small></div>
 <p id="roundSummary" role="status"></p>
 <div id="releaseItems" class="checklist"></div>
 <h2>Language check</h2>
@@ -150,6 +154,16 @@
 <footer><span id="storage"></span><span>AI voices · Sarvam's latest TTS model</span></footer>
 </div>
 </main>
+<dialog id="phonePilot" aria-labelledby="pilotTitle">
+<h2 id="pilotTitle">Private phone test</h2>
+<p id="pilotSummary"></p>
+<canvas id="pilotCode" aria-label="Scan with your phone camera to open the private pilot"></canvas>
+<p>Anyone with this code can try the pilot. Keep it private. Pilot responses stay out of public results.</p>
+<div class="tools"><button type="button" class="primary" id="copyPilot">Copy pilot link</button>
+<button type="button" id="hidePilot">Close</button></div>
+<input id="pilotManual" aria-label="Private pilot link" readonly hidden>
+<small role="status" id="pilotStatus"></small>
+</dialog>
 <dialog id="confirm">
 <div class="kicker">CREDIT CHECK</div>
 <h2 id="confirmTitle"></h2><p id="confirmText"></p>

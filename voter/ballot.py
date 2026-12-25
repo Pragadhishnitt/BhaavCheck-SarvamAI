@@ -314,6 +314,15 @@ def verify(token):
         raise HTTPException(403, "Please complete a new verification.")
 
 
+@lru_cache(maxsize=1)
+def storage_client():
+    # Reuse TLS connections only. Do not cache recordings, signatures or permissions.
+    return httpx.Client(
+        timeout=12,
+        limits=httpx.Limits(max_connections=24, max_keepalive_connections=8, keepalive_expiry=45),
+    )
+
+
 def recording(identifier):
     """Repackage PCM to discard any ancillary chunks or source metadata."""
     root = "https://" + (urlparse(os.environ["SUPABASE_URL"]).hostname or "")
@@ -327,22 +336,22 @@ def recording(identifier):
         headers["Authorization"] = "Bearer " + key
     path = root + "/storage/v1"
     bucket = "bhaavcheck-private"
-    with httpx.Client(headers=headers, timeout=12) as client:
-        info = client.get(f"{path}/bucket/{bucket}").raise_for_status().json()
-        if info.get("public") is not False:
-            raise ValueError
-        object_path = f"/object/sign/{bucket}/{identifier}.wav"
-        signed = (
-            client.post(path + object_path, json={"expiresIn": 60})
-            .raise_for_status()
-            .json()
-        )
-        url = signed["signedURL"]
-        if not url.startswith(object_path + "?"):
-            raise ValueError
-        raw = client.get(path + url).raise_for_status().content
-        if len(raw) > 4_000_000:
-            raise ValueError
+    client = storage_client()
+    info = client.get(f"{path}/bucket/{bucket}", headers=headers).raise_for_status().json()
+    if info.get("public") is not False:
+        raise ValueError
+    object_path = f"/object/sign/{bucket}/{identifier}.wav"
+    signed = (
+        client.post(path + object_path, json={"expiresIn": 60}, headers=headers)
+        .raise_for_status()
+        .json()
+    )
+    url = signed["signedURL"]
+    if not url.startswith(object_path + "?"):
+        raise ValueError
+    raw = client.get(path + url).raise_for_status().content
+    if len(raw) > 4_000_000:
+        raise ValueError
     output = io.BytesIO()
     with wave.open(io.BytesIO(raw)) as src, wave.open(output, "wb") as dst:
         frames = src.readframes(src.getnframes())

@@ -44,6 +44,13 @@ h3{font-size:21px;line-height:1.65;font-weight:600;margin:14px 0 8px}
 dialog{margin:auto}
 dialog h2{margin:18px 0}
 dialog p{margin:18px 0 24px;white-space:pre-line}
+.pilotHeading{flex-wrap:wrap}
+#pilotMetrics{padding:14px 16px;background:#eff5f0;border-radius:12px}
+#pilotMetrics b{color:var(--green)}
+#pilotProgress{font-variant-numeric:tabular-nums;color:var(--ink)}
+#pilotCode{display:block;width:min(100%,300px);height:auto;margin:auto;image-rendering:pixelated}
+#phonePilot h2{margin-top:0}
+#pilotManual,#pilotStatus:not(:empty){display:block;margin-top:10px}
 dialog::backdrop{background:#191b335c}
 .split,#setup{display:grid;grid-template-columns:294px minmax(0,1fr);align-items:start;gap:32px}
 #libraryList{min-width:0}

@@ -126,13 +126,36 @@ function updateNext() {
 }
 round.oninput = round.onchange = updateNext;
 
+function celebrate() {
+  const art = $('#celebration');
+  if (art.classList.contains('jumping')) {
+    art.classList.remove('jumping');
+    art.getBoundingClientRect();
+  }
+  art.classList.add('jumping');
+}
+$('#jumpAgain').onclick = $('#celebration').onclick = celebrate;
+
+function finish() {
+  const thanks = {
+    ta:'நன்றி!',hi:'धन्यवाद!',ml:'നന്ദി!',te:'ధన్యవాదాలు!',kn:'ಧನ್ಯವಾದಗಳು!',
+    bn:'ধন্যবাদ!',mr:'धन्यवाद!',gu:'આભાર!',pa:'ਧੰਨਵਾਦ!',od:'ଧନ୍ୟବାଦ!'
+  };
+  $('#nativeThanks').lang = lang === 'od' ? 'or' : lang;
+  $('#nativeThanks').textContent = thanks[lang] || '';
+  $('#finish').hidden = false;
+  $('#thankYou').focus({preventScroll:true});
+  celebrate();
+}
+
 async function show(data) {
   state = data;
   player.pause();
   if (audioURL) URL.revokeObjectURL(audioURL);
   notice.hidden = join.hidden = round.hidden = $('#message').hidden = true;
   window.scrollTo(0,0);
-  if (data.stage === 'done') return message('Thank you for listening.', 'Your answers are saved. They’ll help us study how people hear emotion in AI speech.');
+  $('#finish').hidden = true;
+  if (data.stage === 'done') return finish();
   if (data.stage === 'failed') return message('Thanks for trying.', 'The listening check wasn’t passed. Your session won’t be included in the study.');
   if (data.stage === 'join') {
     join.hidden = false;
@@ -226,10 +249,24 @@ async function submit(body) {
     if (!round.hidden) updateNext();
   }
 }
+function firstLanguageChanged() {
+  const isOther = $('#firstLanguage').value === '__other__';
+  const input = join.elements.other_language;
+  $('#otherLanguage').hidden = input.disabled = !isOther;
+  input.required = isOther;
+  input.setCustomValidity(isOther && input.value && !input.value.trim() ? 'Enter your first language.' : '');
+}
+$('#firstLanguage').onchange = join.elements.other_language.oninput = firstLanguageChanged;
+window.addEventListener('pageshow', firstLanguageChanged);
+firstLanguageChanged();
+
 join.onsubmit = event => {
   event.preventDefault();
   const fields = new FormData(join);
-  submit({nickname:fields.get('nickname'),first_language:fields.get('first_language'),
+  const language = fields.get('first_language');
+  const first = language === '__other__' ? fields.get('other_language')?.trim() : language;
+  if (!first) return warn('Please choose your first language.');
+  submit({nickname:fields.get('nickname'),first_language:first,
     device:fields.get('device'),voice_professional:fields.has('professional'),consent:true,token});
 };
 round.onsubmit = event => {

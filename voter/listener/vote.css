@@ -9,9 +9,12 @@ h1{font:600 clamp(28px,7vw,36px)/1.16 Georgia,serif;letter-spacing:-1.1px;margin
 p{color:var(--muted);margin:0 0 20px}
 .eyebrow{color:#9e350f;background:#ffede1;padding:5px 11px;border-radius:16px;display:inline-block;font-size:14px;font-weight:680}
 label,legend{display:block;font-weight:620;font-size:15px;padding:0}
-input,button{font:inherit;accent-color:var(--orange)}
-input:not([type]),.grid label,.stack label{width:100%;background:white;border:1px solid #cbc9c4;border-radius:12px;min-height:49px;display:flex;align-items:center;padding:11px 13px;font-size:16px;color:inherit}
-input:not([type]){margin:6px 0 15px;font-weight:400}
+input,select,button{font:inherit;accent-color:var(--orange)}
+input:not([type]),#firstLanguage,.grid label,.stack label{width:100%;background:white;border:1px solid #cbc9c4;border-radius:12px;min-height:49px;display:flex;align-items:center;padding:11px 13px;font-size:16px;color:inherit}
+input:not([type]),#firstLanguage{margin:6px 0 15px;font-weight:400}
+#firstLanguage{display:block;cursor:pointer;max-width:100%}
+#firstLanguage:invalid{color:var(--muted)}
+#firstLanguage option{color:var(--ink)}
 input[type=radio],input[type=checkbox]{margin:0 9px 0 0;width:18px;height:18px;flex:none}
 fieldset{min-width:0;border:0;padding:0;margin:0 0 14px}
 legend{margin-bottom:8px}
@@ -72,3 +75,45 @@ h2{font-size:19px;line-height:1.7;overflow-wrap:anywhere}
 .listeningReview footer{border-top:1px solid var(--line);padding-top:13px;line-height:1.6}
 .listeningReview footer a{color:#93360f}
 .listeningReview #privacy{line-height:1.5}
+
+/* A finite, silent celebration. The illustration is complete without motion. */
+body:has(#finish:not([hidden])){background:linear-gradient(#fff5e6,#faf8f2)}
+main:has(#finish:not([hidden])){text-align:center;overflow:hidden;padding-block:26px 32px}
+.receipt,#jumpAgain{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:14px}
+.receipt{padding:7px 12px;color:#116654;background:#e8f6ed;border-radius:24px;font-weight:650}
+#celebration{display:block;width:min(100%,340px);height:auto;margin:4px auto 0}
+#nativeThanks{color:#b23e16;font-size:19px;font-weight:670;line-height:1.65}
+#thankYou{font-size:clamp(27px,7.6vw,36px);letter-spacing:-1px;line-height:1.1;margin:6px auto 14px;outline:0}
+#finish p{max-width:36ch;margin:0 auto 21px;line-height:1.6;text-wrap:pretty}
+#finish strong{color:var(--ink);font-weight:660}
+#jumpAgain{border-radius:30px;min-height:46px;padding:10px 18px;width:auto;background:#fff0e7;color:#9b350e}
+#jumpAgain:hover{background:#ffe3ce}
+#jumpAgain:active{transform:scale(.97)}
+#celebration .friend{transform-origin:170px 158px}
+#celebration .sparks{transform-origin:170px 103px}
+#celebration .jumpShadow{transform-origin:170px 177px}
+#celebration .sound path{transform-origin:170px 197px}
+@keyframes hop{
+ 0%,100%{transform:translateY(0) rotate(0)}
+ 12%{transform:translateY(13px) scale(1.08,.84) rotate(-3deg);animation-timing-function:cubic-bezier(.2,.8,.4,1)}
+ 44%{transform:translateY(-22px) scale(.98,1.05) rotate(6deg);animation-timing-function:cubic-bezier(.6,0,.9,.6)}
+ 71%{transform:translateY(14px) scale(1.09,.83) rotate(-2deg)}
+ 84%{transform:translateY(-4px) scale(.99,1.02)}
+}
+@keyframes glitter{0%,14%{transform:scale(.38);opacity:0}45%{opacity:1;transform:scale(1.13) rotate(4deg)}100%{transform:scale(1);opacity:1}}
+@keyframes bounceWave{0%,100%{transform:scaleY(1)}24%{transform:scaleY(.36)}52%{transform:scaleY(1.4)}76%{transform:scaleY(.8)}}
+@keyframes shade{0%,100%{transform:scaleX(1)}44%{transform:scaleX(.45);opacity:.08}71%{transform:scaleX(1.15)}}
+@keyframes lift{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:no-preference){
+ #finish:not([hidden]){animation:lift .45s ease-out backwards}
+ #finish:not([hidden]) #nativeThanks,#finish:not([hidden]) h1,#finish:not([hidden]) p{animation:lift .55s .25s ease-out backwards}
+ #celebration{cursor:pointer}
+ .jumping .friend{animation:hop 1.05s ease-in-out}
+ .jumping .sparks{animation:glitter 1.15s ease-out}
+ .jumping .jumpShadow{animation:shade 1.05s ease-in-out}
+ .jumping .sound path{animation:bounceWave .85s ease-in-out}
+ .jumping .sound path:nth-child(2n){animation-delay:.11s}
+ .jumping .sound path:nth-child(3n){animation-delay:.22s}
+}
+@media(prefers-reduced-motion:reduce){#jumpAgain{display:none}}
+@media(max-height:700px){#celebration{max-width:270px}main:has(#finish:not([hidden])){padding-block:15px 20px}}

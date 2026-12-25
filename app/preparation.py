@@ -6,12 +6,14 @@ import io
 import wave
 import json
 import os
+import re
 import secrets
 import unicodedata
 import time
 from typing import Literal
 from uuid import uuid4
 
+import segno
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, StrictBool
 
@@ -425,6 +427,54 @@ def release_summaries():
     return summaries
 
 
+def pilot_progress():
+    """All private study pilots by language. Exclude public and scene sessions."""
+    return store.rows(
+        """select study_language as language, count(*) as joined,
+        sum(case when passed_check then 1 else 0 end) as passed,
+        sum(case when completed_at is not null then 1 else 0 end) as finished,
+        sum(case when reason='comprehension' and quality_status='excluded'
+            then 1 else 0 end) as failed,
+        sum(case when quality_status='review' then 1 else 0 end) as held,
+        cast(sum((select count(*) from votes v where v.listener_id=l.id)) as integer) as votes
+        from listeners l where substr(cohort,1,12)='pilot-study-'
+        group by study_language order by study_language"""
+    )
+
+
+def pilot_key(language):
+    if language not in LANGUAGES:
+        return None
+    key = os.getenv(f"{language.upper()}_PILOT_KEY", "")
+    return key if re.fullmatch(r"[A-Za-z0-9_-]{24,128}", key) else None
+
+
+@router.post("/pilot/{language}")
+def phone_pilot(language: str):
+    """Reveal an invitation only in the signed-in local studio on explicit request."""
+    key = pilot_key(language)
+    if not key:
+        raise HTTPException(404, "No phone pilot configured.")
+    saved = one("select manifest from study_releases where language=?", language)
+    try:
+        study = Study.model_validate_json(saved["manifest"])
+    except ValueError:
+        raise HTTPException(409, "Check this language’s saved round.") from None
+    require(
+        study.language == language and study.human_reviewed and len(study.clips) >= study.size,
+        "Check this language’s saved round.",
+    )
+    host = os.getenv("VOTER_HOST") or "bhaavcheck-voting.vercel.app"
+    require(re.fullmatch(r"[a-z0-9.-]+", host), "Check the voting hostname.")
+    link = f"https://{host}/vote?lang={language}#pilot={key}"
+    code = segno.make_qr(link, error="m")
+    return {
+        "link": link,
+        "matrix": [list(row) for row in code.matrix_iter(border=4)],
+        "size": study.size,
+    }
+
+
 @router.get("/preparation")
 def preparation():
     return json.loads(
@@ -442,6 +492,8 @@ def preparation():
                         "select * from review_items order by decided_at desc"
                     ),
                     releases=release_summaries(),
+                    pilots=[lang for lang in LANGUAGES if pilot_key(lang)],
+                    pilot_counts=pilot_progress(),
                     enabled=[
                         k for k in ("MAYURA", "PRISM", "CHAT") if studio.enabled(k)
                     ],

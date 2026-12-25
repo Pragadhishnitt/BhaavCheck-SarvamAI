@@ -297,6 +297,9 @@ def test_private_report_and_quality(owner, batch):
             sid,
         )
         store.write("insert into votes values(?,?,?,false,true,3)", sid, cid, heard)
+    assert owner.get(API + "preparation").json()["pilot_counts"] == [
+        dict(language="ta", joined=1, passed=1, finished=1, failed=0, held=0, votes=1)
+    ]
     result = owner.get(API + "results?audience=native").json()
     assert result["total"]["recognition"] == 50 and result["total"]["listeners"] == 2
     assert result["confusion"][0]["unsure"] == 1 and result["total"]["wrong_word"] == 2
@@ -509,3 +512,40 @@ def test_approval_stale_before_synthesis(owner, monkeypatch, batch):
         == 409
     )
     batch.return_value.text_to_speech.convert.assert_not_called()
+
+
+def test_pilot_invitation_is_owner_only_and_not_prefetched(owner, monkeypatch):
+    route = API + "pilot/ta"
+    key = "a" * 43
+    monkeypatch.setenv("TA_PILOT_KEY", key)
+    monkeypatch.delenv("VOTER_HOST", raising=False)
+    monkeypatch.delenv("HI_PILOT_KEY", raising=False)
+    manifest = dict(
+        language="ta",
+        clips=[f"{i:032x}" for i in range(15)],
+        checks=[
+            dict(question="How many?", kind="number", answer=str(i), recording=f"{i:032x}")
+            for i in range(20, 24)
+        ],
+        per_listener=15,
+        human_reviewed=True,
+    )
+    assert owner.post(route).status_code == 404
+    store.write("insert into study_releases values(?,?,?)", "ta", json.dumps(manifest), "today")
+    overview = owner.get(API + "preparation")
+    assert "ta" in overview.json()["pilots"] and key not in overview.text
+    assert owner.post(route, headers={"X-CSRF-Token": "wrong"}).status_code == 403
+    assert owner.post(API + "pilot/hi").status_code == 404
+    assert owner.get(route).status_code == 405
+    response = owner.post(route)
+    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    data = response.json()
+    assert set(data) == {"size", "link", "matrix"} and data["size"] == 15
+    assert data["link"] == "https://bhaavcheck-voting.vercel.app/vote?lang=ta#pilot=" + key
+    matrix = data["matrix"]
+    assert len(matrix) >= 29 and all(len(row) == len(matrix) for row in matrix)
+    assert all(not any(row) for row in matrix[:4] + matrix[-4:])
+    monkeypatch.setenv("TA_PILOT_KEY", "invalid")
+    assert owner.post(route).status_code == 404
+    assert owner.post(API + "logout").is_success
+    assert owner.post(route).status_code == 401

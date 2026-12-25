@@ -104,6 +104,7 @@ async function start(session){
  $('#loading').hidden=$('#login').hidden=true
  $('#work').hidden=$('nav').hidden=$('#logout').hidden=false
  if(/^#listening-[a-z]{2}$/.test(location.hash))return listeningDesk.openInvitation()
+ if(/^#pilot-[a-z]{2}$/.test(location.hash)&&data.languages[location.hash.slice(-2)+'-IN'])return openPhonePilot()
  show(location.pathname.startsWith('/scene/')?'scenes':location.pathname==='/results'?'results':clips.length?'library':'new')
 }
 $('#login').onsubmit=async e=>{
@@ -132,9 +133,9 @@ function show(next){
  if(next==='library')render()
  if(next==='queue')review()
  if(next==='results')findings()
- if(next==='languages')refreshDesk()
  if(next==='scenes')loadScenes()
  window.scrollTo(0,0)
+ if(next==='languages')return refreshDesk()
 }
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>{focusId='';$('#scope').value='';show(b.dataset.tab)}
 $('#refresh').onclick=async()=>{

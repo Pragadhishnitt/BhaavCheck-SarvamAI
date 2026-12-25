@@ -392,7 +392,8 @@ def test_private_audio(monkeypatch):
         wav.writeframes(bytes(16000))
     client = MagicMock()
     monkeypatch.setattr(b.httpx, "Client", client)
-    session = client.return_value.__enter__.return_value
+    b.storage_client.cache_clear()
+    session = client.return_value
     session.get.return_value.raise_for_status.return_value.json.return_value = {
         "public": False
     }
@@ -403,10 +404,20 @@ def test_private_audio(monkeypatch):
     session.post.return_value.raise_for_status.return_value.json.return_value = {
         "signedURL": path
     }
-    assert b.recording(CHECK) == (raw.getvalue(), 1)
+    try:
+        assert b.recording(CHECK) == (raw.getvalue(), 1)
+        assert b.recording(CHECK) == (raw.getvalue(), 1)
+        assert client.call_count == 1 and session.post.call_count == 2
+        assert "headers" not in session.get.call_args.kwargs
+        session.get.return_value.raise_for_status.return_value.json.return_value = {"public": True}
+        with pytest.raises(ValueError):
+            b.recording(CHECK)
+        assert session.post.call_count == 2
+    finally:
+        b.storage_client.cache_clear()
     assert session.post.call_args.kwargs["json"] == {"expiresIn": 60}
     assert (
-        session.get.call_args.args[0] == "https://example.supabase.co/storage/v1" + path
+        session.get.call_args_list[3].args[0] == "https://example.supabase.co/storage/v1" + path
     )
 
 
