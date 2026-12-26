@@ -45,7 +45,7 @@ function verify(sitekey) {
   script.onerror = () => warn('Verification unavailable. Check your connection and refresh.');
   script.onload = () => {
     challenge = turnstile.render('#challenge', {
-      sitekey, action:'join', size:'flexible',
+      sitekey, action:'join', size:$('#challenge').clientWidth < 300 ? 'compact' : 'flexible',
       callback(value) { token = value; $('#join button').disabled = false; },
       'expired-callback'() { $('#join button').disabled = true; turnstile.reset(challenge); },
       'error-callback'() {
