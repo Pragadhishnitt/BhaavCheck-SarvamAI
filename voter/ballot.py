@@ -20,7 +20,7 @@ from fastapi import HTTPException
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, Field, StrictBool, StringConstraints, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, StrictBool, StringConstraints, model_validator
 from typing import Annotated, Literal
 
 # Vercel's development runner enables INFO logs including HTTP query strings.
@@ -109,6 +109,8 @@ class ListeningCheck(Question):
 
 
 class Study(BaseModel, extra="forbid"):
+    # Runtime metadata is deliberately excluded from the signed round identity.
+    _managed: bool = PrivateAttr(default=False)
     clips: list[Identifier] = Field(min_length=1, max_length=100)
     checks: list[ListeningCheck] = Field(min_length=4, max_length=8)
     human_reviewed: StrictBool
@@ -157,19 +159,22 @@ def fingerprint(value):
     ).hex()
 
 
+def round_digest(study):
+    return hashlib.sha256(study.model_dump_json().encode()).hexdigest()
+
+
 def owner_round(study):
-    """The owner authorized the exact Hindi listening round before a phone test.
+    """The owner authorized these exact listening rounds before a phone test.
 
     Bind that decision to the approved clip list, check bank and round size.
     Keep the existing manifest serialization and Tamil session keys unchanged.
     """
-    if not study or study.language != "hi" or study.scene or not study.human_reviewed:
+    if not study or study.language not in ("hi", "en") or study.scene or not study.human_reviewed:
         return False
-    approved = os.getenv("HI_OWNER_ROUND", "")
+    approved = os.getenv(f"{study.language.upper()}_OWNER_ROUND", "")
     if not re.fullmatch("[0-9a-f]{64}", approved):
         return False
-    digest = hashlib.sha256(study.model_dump_json().encode()).hexdigest()
-    return hmac.compare_digest(approved, digest)
+    return hmac.compare_digest(approved, round_digest(study))
 
 
 def configuration(lang="ta"):
@@ -197,7 +202,9 @@ def configuration(lang="ta"):
         missing.append("audio sharing approval")
     study = None
     try:
-        manifest = os.getenv(f"{prefix}_STUDY", "")
+        managed = lang in os.getenv("MANAGED_LANGUAGES", "").split(",")
+        row = None
+        manifest = "" if managed else os.getenv(f"{prefix}_STUDY", "")
         if (
             not manifest
             and not missing
@@ -205,7 +212,9 @@ def configuration(lang="ta"):
         ):
             with transaction() as run:
                 row = run(
-                    "select manifest from study_releases where language=?", lang
+                    """select r.manifest,p.round_digest,p.paused from study_releases r
+                    left join study_publications p on p.language=r.language
+                    where r.language=?""", lang
                 ).fetchone()
                 manifest = row["manifest"] if row else ""
         study = Study.model_validate_json(manifest)
@@ -215,6 +224,14 @@ def configuration(lang="ta"):
         ):
             raise ValueError("Mismatched language.")
         study.language = lang
+        if row and row["round_digest"]:
+            if row["round_digest"] != round_digest(study):
+                raise ValueError("Published selection changed.")
+            study._managed = True
+            if row["paused"]:
+                missing.append("voting paused")
+        elif managed:
+            raise ValueError("Missing publication controls.")
         if len(study.clips) < study.size or not study.human_reviewed:
             missing.append("enough study clips and reviewed human checks")
     except ValueError:

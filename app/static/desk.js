@@ -49,7 +49,7 @@ async function refreshDesk(id=$('#sources').value){
  $('#products').textContent='Live preparation tools · '+(desk.enabled.join(', ')||'none enabled')
  $('#sources').replaceChildren(...desk.sources.map(s=>new Option(s.original.slice(0,80),s.id)))
  if(desk.sources.some(s=>s.id===id))$('#sources').value=id
- displayGroup();assignment();releasePool()
+ displayGroup();assignment();renderPublications();releasePool()
  if(!$('#listeningPanel').hidden||!$('#launchPanel').hidden)listeningDesk.refresh()
  $('#inviteHistory').replaceChildren()
  for(const inv of desk.invites){
@@ -187,6 +187,72 @@ $('#invite').onclick=async()=>{
  const r=await api('invitations',{language:$('#inviteLang').value,kind:$('#inviteKind').value,ids:checked($('#inviteItems'))})
  await refreshDesk();$('#inviteLink').hidden=false;$('#inviteLink').value=r.link;$('#inviteLink').select()
 }
+function renderPublications(){
+ const list=$('#liveCards')
+ const rounds=desk.releases.filter(r=>r.public_url)
+ list.replaceChildren()
+ $('#publicRounds').hidden=!rounds.length
+ for(const r of rounds){
+  const locale=r.language+'-IN',{name,native}=data.languages[locale]
+  const card=node('article','','liveCard'),top=node('div','','between')
+  card.dataset.language=r.language
+  top.append(node('h3',name),node('span',r.paused?'Paused':'Live','liveStatus'+(r.paused?' paused':'')))
+  const link=node('a',r.public_url.replace(/^https:\/\//,''),'publicLink')
+  link.href=r.public_url;link.target='_blank';link.rel='noopener noreferrer'
+  const actions=node('div','','liveActions')
+  const copy=button('Copy link',async()=>{
+   try{await navigator.clipboard.writeText(r.public_url);message(name+' public link copied.')}
+   catch{
+    const range=document.createRange()
+    range.selectNodeContents(link)
+    const selection=getSelection()
+    selection.removeAllRanges();selection.addRange(range)
+    message('Copy the selected public link.')
+   }
+  },'primary')
+  const test=button('Test on phone',()=>{
+   checkRecorder.pause()
+   $('#releaseLang').value=locale
+   releasePool()
+   $('#showPilot').click()
+  })
+  test.disabled=!desk.pilots?.includes(r.language)
+  if(test.disabled)test.title='No private phone test configured'
+  actions.append(copy,test)
+  const verb=r.paused?'Resume':'Pause'
+  const toggle=button(verb,async()=>{
+   const note=r.paused?'The same link will accept votes again. Saved answers and the selected recordings will stay in place.':
+    'This hides '+name+' from the language picker and stops public answers, including sessions in progress. Saved answers and private tests are kept.'
+   if(!await confirmCost(verb+' '+name+' voting?',note,verb+' voting'))return
+   toggle.disabled=true
+   try{
+    const update=await api('publication/'+r.language,{paused:!r.paused,version:r.version},'PUT')
+    Object.assign(r,update)
+    renderPublications()
+    message(name+' voting '+(update.paused?'paused.':'resumed.'))
+   }catch(error){
+    message(error.message,true)
+    await refreshPublications()
+   }finally{toggle.disabled=false}
+  },'link')
+  toggle.setAttribute('aria-label',verb+' '+name+' voting')
+  const foot=node('div','','between')
+  foot.append(node('small',native===name?'English':native),toggle)
+  card.append(top,node('p',r.round_size+' per listener · '+r.pool_size+' recordings'),link,actions,foot)
+  list.append(card)
+ }
+}
+async function refreshPublications(){
+ const btn=$('#refreshRounds')
+ btn.disabled=true
+ try{
+  Object.assign(desk,await api('publications'))
+  renderPublications()
+  releasePool()
+ }finally{btn.disabled=false}
+}
+$('#refreshRounds').onclick=refreshPublications
+
 function releasePool(){
  const lang=$('#releaseLang').value
  const previous={
@@ -201,7 +267,9 @@ function releasePool(){
  $('#releasePool').replaceChildren(new Option('Study',''),...[...scenes].map(x=>new Option('Scene · '+x.slice(0,8),x)))
  const saved=desk.releases.find(x=>x.language===lang.slice(0,2))
  $('#roundSize').disabled=$('#releasePool').disabled=!!saved?.owner_clips
- $('#showPilot').hidden=!saved?.check_count||!desk.pilots?.includes(saved.language)
+ $('#showPilot').hidden=!!saved?.public_url||!saved?.check_count||!desk.pilots?.includes(saved.language)
+ $('#selectionTitle').textContent=saved?.owner_clips?'Published selection':'Prepare a private round'
+ $('#privateEditor').hidden=$('#selectionHint').hidden=!!saved?.owner_clips
  const metrics=desk.pilot_counts?.find(x=>x.language===lang.slice(0,2))
  $('#pilotMetrics').hidden=!metrics
  $('#pilotProgress').textContent=metrics?
@@ -214,7 +282,7 @@ function releasePool(){
  listeningDesk.choiceForPilot()
  if(draft&&scenes.has(draft.pool))$('#releasePool').value=draft.pool
  $('#savedRelease').textContent=!saved?'No round saved yet.':saved.invalid?'Previous selection needs review.':
-  saved.owner_clips?'Owner-reviewed round · '+saved.round_size+' per listener from '+saved.pool_size+' clips. Phone tests stay separate from public votes.':
+  saved.owner_clips?'Published round · '+saved.round_size+' per listener from '+saved.pool_size+' clips. Phone tests stay separate from public votes.':
   'Last saved · '+saved.round_size+' per listener from '+saved.pool_size+' clips · '+new Date(saved.updated_at).toLocaleString()
  releaseItems()
  if(!saved?.owner_clips&&draft&&draft.pool===$('#releasePool').value){
@@ -230,8 +298,7 @@ async function openPhonePilot(){
  await show('languages')
  if(location.hash!=='#pilot-'+lang||tab!=='languages')return
  $('[data-panel=launchPanel]').click()
- const target=$('#showPilot').hidden?$('#launchPanel'):$('#showPilot')
- target.scrollIntoView({block:target.id==='launchPanel'?'start':'center'})
+ $('#launchPanel').scrollIntoView({block:'start'})
 }
 window.addEventListener('hashchange',openPhonePilot)
 $('#showPilot').onclick=async()=>{

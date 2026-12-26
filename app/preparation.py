@@ -26,6 +26,7 @@ from voter.ballot import (
     Study,
     normalize_answer,
     owner_round,
+    round_digest,
 )
 
 router = APIRouter()
@@ -426,11 +427,26 @@ def revoke(digest: str):
 def release_summaries():
     # Keep the answer key and private object IDs out of the dashboard response.
     summaries = []
-    for row in store.rows("select language,updated_at,manifest from study_releases"):
+    from voter.main import PUBLIC_CODES
+
+    for row in store.rows(
+        """select r.language,r.updated_at,r.manifest,p.round_digest,p.paused,p.version
+        from study_releases r left join study_publications p on p.language=r.language
+        order by r.language"""
+    ):
         raw = row.pop("manifest")
+        digest = row.pop("round_digest")
+        if not digest:
+            row.pop("paused")
+            row.pop("version")
         try:
             study = Study.model_validate_json(raw)
-            if owner_round(study):
+            if digest:
+                if study.language != row["language"] or digest != round_digest(study):
+                    raise ValueError("Unexpected round")
+                row["public_url"] = f"https://{voter_host()}/vote?lang={PUBLIC_CODES[study.language]}"
+                row["paused"] = bool(row["paused"])
+            if digest or owner_round(study):
                 row["owner_clips"] = study.clips
             row.update(
                 pool_size=len(study.clips),
@@ -442,6 +458,59 @@ def release_summaries():
             row["invalid"] = True
         summaries.append(row)
     return summaries
+
+
+def voter_host():
+    host = os.getenv("VOTER_HOST") or "bhaavcheck-voting.vercel.app"
+    require(re.fullmatch(r"[a-z0-9.-]+", host), "Check the voting hostname.")
+    return host
+
+
+class Availability(BaseModel, extra="forbid"):
+    paused: StrictBool
+    version: int = Field(strict=True, ge=1, le=2147483647)
+
+
+@router.get("/publications")
+def publications():
+    return {"releases": release_summaries(), "pilot_counts": pilot_progress()}
+
+
+@router.put("/publication/{language}")
+def change_availability(language: str, data: Availability):
+    """Only the owner can change access to an already registered selection."""
+    from voter.main import candidates
+
+    with store.connection() as db:
+        def run(sql, *args):
+            return store.execute(db, sql, *args)
+
+        row = run(
+            """select r.manifest,p.round_digest,p.version from study_releases r
+            join study_publications p on p.language=r.language where r.language=?""",
+            language,
+        ).fetchone()
+        if not row or language not in LANGUAGES:
+            raise HTTPException(404, "No published round in this language.")
+        try:
+            study = Study.model_validate_json(row["manifest"])
+        except ValueError:
+            raise HTTPException(409, "Check the saved selection.") from None
+        if study.language != language or round_digest(study) != row["round_digest"]:
+            raise HTTPException(409, "Check the published selection.")
+        if not data.paused:
+            rows = candidates(run, study, "", "")
+            if (not study.human_reviewed or len(rows) < study.size
+                    or len({r["intended_emotion"] for r in rows}) < 2):
+                raise HTTPException(409, "Review the eligible recordings before resuming.")
+        changed = run(
+            """update study_publications set paused=?,version=version+1,updated_at=?
+            where language=? and version=? and round_digest=? and paused<>?""",
+            data.paused, studio.now(), language, data.version, row["round_digest"], data.paused,
+        )
+        if changed.rowcount != 1:
+            raise HTTPException(409, "The round changed. Refresh before trying again.")
+    return {"paused": data.paused, "version": data.version + 1}
 
 
 def pilot_progress():
@@ -481,9 +550,7 @@ def phone_pilot(language: str):
         study.language == language and study.human_reviewed and len(study.clips) >= study.size,
         "Check this language’s saved round.",
     )
-    host = os.getenv("VOTER_HOST") or "bhaavcheck-voting.vercel.app"
-    require(re.fullmatch(r"[a-z0-9.-]+", host), "Check the voting hostname.")
-    link = f"https://{host}/vote?lang={language}#pilot={key}"
+    link = f"https://{voter_host()}/vote?lang={language}#pilot={key}"
     code = segno.make_qr(link, error="m")
     return {
         "link": link,
@@ -624,6 +691,8 @@ def prepare_checks(data):
 @router.post("/release")
 def prepare(data: Manifest):
     require(store.REMOTE and data.language in LANGUAGES and data.human_reviewed)
+    if store.rows("select 1 from study_publications where language=?", data.language):
+        raise HTTPException(409, "The published selection is locked, including while paused.")
     try:
         checks, uploads = prepare_checks(data)
         study = Study(
@@ -645,10 +714,8 @@ def prepare(data: Manifest):
     )
     from voter.main import candidates
 
-    if data.language == "hi" and os.getenv("HI_OWNER_ROUND") and not owner_round(study):
-        raise HTTPException(
-            409, "The public Hindi round is pinned. Prepare a new release before replacing it."
-        )
+    if os.getenv(f"{data.language.upper()}_OWNER_ROUND") and not owner_round(study):
+        raise HTTPException(409, "The approved public round is locked.")
     with store.connection() as db:
         rows = candidates(
             lambda sql, *args: store.execute(db, sql, *args), study, "", ""
@@ -661,11 +728,14 @@ def prepare(data: Manifest):
         )
     for key, raw in uploads:
         store.put(key, raw)
-    store.write(
+    changed = store.write(
         """insert into study_releases values(?,?,?) on conflict(language)
-       do update set manifest=excluded.manifest,updated_at=excluded.updated_at""",
+       do update set manifest=excluded.manifest,updated_at=excluded.updated_at
+       where not exists(select 1 from study_publications where language=excluded.language)""",
         data.language,
         study.model_dump_json(),
         studio.now(),
     )
+    if not changed:
+        raise HTTPException(409, "The published selection is locked.")
     return {"count": len(rows)}

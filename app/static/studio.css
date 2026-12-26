@@ -267,3 +267,18 @@ th{position:sticky;top:0;background:#f5f3ee;color:#525167}
  .pendingActions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:14px}
  .pendingActions .primary{flex:1}
 }
+
+/* Show the controls together even when a different language is being prepared. */
+#publicRounds{border-bottom:1px solid var(--line);padding-bottom:20px;margin-bottom:5px}
+#liveCards{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,278px),1fr))}
+.liveCard{min-width:0;border:1px solid var(--line);border-radius:17px;padding:18px 18px 10px;background:var(--paper)}
+.liveCard h3{margin:0;font-size:20px;letter-spacing:-.5px}
+.liveCard p{font-size:14px;margin:5px 0}
+.liveStatus{display:inline-flex;align-items:center;gap:6px;line-height:1.5;font-size:12px;font-weight:700;padding:4px 10px;border-radius:20px;background:#e4f5ed;color:#17634c}
+.liveStatus:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.liveStatus.paused{color:#8d521b;background:#fff0df}
+.publicLink{color:var(--muted);text-underline-offset:3px;font-size:12px;overflow-wrap:anywhere}
+.liveActions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;padding:15px 0;border-bottom:1px solid var(--line)}
+.liveActions button,.liveActions button.primary{padding:11px 12px;flex:auto}
+.liveCard .link{padding:10px 0}
+.liveCard small{color:var(--muted)}

@@ -61,6 +61,11 @@ def connection():
         ).fetchone():
             sql = (lab.ROOT / "migrations/004_listening_reviews.sql").read_text()
             db.executescript(sql.split("ALTER TABLE")[0] + "COMMIT;")
+        if not db.execute(
+            "select 1 from sqlite_master where name='study_publications'"
+        ).fetchone():
+            sql = (lab.ROOT / "migrations/005_publication.sql").read_text()
+            db.executescript(sql.split("ALTER TABLE")[0] + "COMMIT;")
     try:
         with db:
             yield db

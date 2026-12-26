@@ -255,6 +255,44 @@ async function run(){
     await fallback.setInputFiles({name:'previous.wav',mimeType:'audio/wav',buffer:Buffer.from(saved.checks[0].recording,'base64')})
     await first.locator('audio[src]').waitFor()
     assert.equal(submissions.length,1)
+    // Live controls under the same tab. All operations stay on this test server.
+    const share=host+'/vote?lang=public'
+    const publication={language:'ta',owner_clips:library.clips.map(c=>c.id),per_listener:12,
+      pool_size:12,round_size:12,check_count:4,paused:false,version:1,public_url:share}
+    const updates=[]
+    await page.route('**/api/admin/publications',route=>route.fulfill({json:{releases:[publication]}}))
+    await page.route('**/api/admin/publication/ta',route=>{
+      assert.equal(route.request().method(),'PUT')
+      const body=route.request().postDataJSON()
+      updates.push(body)
+      return route.fulfill({json:{paused:body.paused,version:body.version+1}})
+    })
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',
+      {value:{writeText:async text=>{window.testCopy=text}}}))
+    await page.route('**/api/admin/preparation',route=>route.fulfill({json:{
+      sources:[],drafts:[],invites:[],items:[],releases:[publication],enabled:[]
+    }}))
+    await page.locator('nav [data-tab=languages]').click()
+    await page.locator('[data-panel=launchPanel]').click()
+    await page.click('#refreshRounds')
+    const live=page.locator('.liveCard')
+    await live.getByText('Live',{exact:true}).waitFor()
+    await live.getByText('Copy link').click()
+    assert.equal(await page.evaluate(()=>window.testCopy),share)
+    assert(!await page.locator('#privateEditor').isVisible())
+    await live.getByText('Pause',{exact:true}).click()
+    await page.click('#cancel')
+    assert.equal(updates.length,0)
+    await live.getByText('Pause',{exact:true}).click()
+    await page.click('#approve')
+    await live.getByText('Paused',{exact:true}).waitFor()
+    await live.getByText('Resume',{exact:true}).click()
+    await page.click('#approve')
+    await live.getByText('Live',{exact:true}).waitFor()
+    assert.deepEqual(updates,[{paused:true,version:1},{paused:false,version:2}])
+    await page.selectOption('#releaseLang','ml-IN')
+    assert(await page.locator('#privateEditor').isVisible())
+    console.log('Public links, cancellation, pause and resume passed.')
     assert.deepEqual(errors,[])
     console.log('Recorder passed for all language menus, four captures, playback, permission denial, retakes, cancellation, language isolation, draft backup, restoration and private save.')
   } finally { await browser.close() }

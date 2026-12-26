@@ -190,16 +190,19 @@ def cookie_name(cohort):
 def context(request: Request, lang: str = "ta"):
     lang = CODE_LANGUAGE.get(lang, lang)
     study, missing = b.configuration(lang)
-    if missing or request.url.hostname != os.environ["VOTER_HOST"]:
+    paused = missing == ["voting paused"]
+    if (missing and not paused) or request.url.hostname != os.environ["VOTER_HOST"]:
         raise HTTPException(403, CLOSED)
     release = os.environ[f"{lang.upper()}_RELEASE"]
     invitation = request.headers.get("x-pilot", "")
-    # Studio phone tests on the live Hindi site must never enter public results.
-    if release == "pilot" or (invitation and b.owner_round(study)):
+    # An invited test uses a separate cookie and cohort, even during a public pause.
+    if release == "pilot" or (invitation and (study._managed or b.owner_round(study))):
         key = os.getenv(f"{lang.upper()}_PILOT_KEY", "")
         if len(key) < 24 or not secrets.compare_digest(invitation.encode(), key.encode()):
             raise HTTPException(403, CLOSED)
         release = "pilot"
+    elif paused:
+        raise HTTPException(423, "Your saved answers are safe. Please come back later.")
     cohort = round_key(release, study)
     cookie = cookie_name(cohort)
     sid = b.unpack(request.cookies.get(cookie), cookie, 86400)

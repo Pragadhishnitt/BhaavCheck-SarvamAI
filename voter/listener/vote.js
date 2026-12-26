@@ -12,7 +12,8 @@ if (key) {
 let state, challenge, token, audioURL, busy = false, peaks = [];
 
 async function request(path, body) {
-  const headers = {'X-Pilot': sessionStorage.getItem('pilot:'+lang) || ''};
+  // A public share link must never inherit an earlier private test in this tab.
+  const headers = {'X-Pilot': entry === lang ? sessionStorage.getItem('pilot:'+lang) || '' : ''};
   if (body) headers['Content-Type'] = 'application/json';
   const response = await fetch(path + '?lang=' + encodeURIComponent(entry), {
     headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body),
@@ -27,6 +28,7 @@ async function request(path, body) {
 }
 
 function message(title, text, retry = false) {
+  join.hidden = round.hidden = notice.hidden = true;
   $('#message').hidden = false;
   $('#message h1').textContent = title;
   $('#message p').textContent = text;
@@ -243,6 +245,7 @@ async function submit(body) {
         if (step !== current.step || current.stage!==state.stage) return await show(current);
       } catch { /* Keep selections so the listener can retry. */ }
     }
+    if (error.status === 423) return message('Voting is paused', error.message, true);
     warn(error.status ? error.message : 'Connection lost. Retry or refresh to resume.');
     if (state.stage === 'join') turnstile.reset(challenge);
   } finally {
@@ -278,6 +281,7 @@ round.onsubmit = event => {
     {step:state.step,emotion:fields.get('answer'),robotic:fields.has('robotic'),wrong_word:fields.has('wrong')});
 };
 request('/api/state').then(show).catch(error => {
+  if (error.status === 423) return message('Voting is paused', error.message, true);
   if (error.status === 403) return message('Listening test closed', 'This round isn’t open yet. Please return when you receive an invitation.');
   message('Unable to resume', error.status ? error.message : 'Check your connection and try again.', true);
 });

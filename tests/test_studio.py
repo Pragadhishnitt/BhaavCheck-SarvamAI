@@ -838,3 +838,45 @@ def test_prism_sdk_request_id_fallback(owner, monkeypatch):
     assert store.rows(
         "select request_id from product_requests where product='PRISM'"
     ) == [{"request_id": "prism-trace"}]
+
+
+def test_publication_controls_require_owner_and_current_version(owner, monkeypatch):
+    from voter import ballot
+    from voter.main import PUBLIC_CODES
+
+    monkeypatch.delenv("VOTER_HOST", raising=False)
+    route = API + "publication/ta"
+    pause = {"paused": True, "version": 1}
+    pool = ballot.Study(
+        language="ta", clips=[f"{i:032x}" for i in range(12)], human_reviewed=True,
+        checks=[dict(question="How many?", kind="number", answer=str(i),
+                     recording=f"{i:032x}") for i in range(20, 24)],
+    )
+    store.write("insert into study_releases values(?,?,?)", "ta", pool.model_dump_json(), "now")
+    assert owner.put(route, json=pause).status_code == 404
+    store.write("insert into study_publications values('ta',?,false,1,'now')",
+                ballot.round_digest(pool))
+    summary = owner.get(API + "publications")
+    assert "answer" not in summary.text and "round_digest" not in summary.text
+    info = summary.json()["releases"][0]
+    assert info["public_url"] == "https://bhaavcheck-voting.vercel.app/vote?lang=" + PUBLIC_CODES["ta"]
+    assert info["paused"] is False and info["version"] == 1
+    assert owner.put(route, json=pause, headers={"X-CSRF-Token": "bad"}).status_code == 403
+    assert owner.put(route, json={**pause, "paused": "false"}).status_code == 422
+    assert owner.put(route, json=pause).json() == {"paused": True, "version": 2}
+    assert owner.put(route, json=pause).status_code == 409
+    resume = {"paused": False, "version": 2}
+    assert owner.put(route, json=resume).status_code == 409  # not enough eligible clips
+    with store.connection() as db:
+        for i, cid in enumerate(pool.clips):
+            db.execute("insert into experiments values(?,?,?,?,?,?,?,?,?)",
+                       (cid, "now", "test", "ta-IN", "voice", "[]", 1, False, "studio"))
+            db.execute("""insert into clips(id,experiment_id,intended_emotion,take_no,tagged_text,
+                char_count,model,sdk_version,status,active,duration,audio_path)
+                values(?,?,?,1,'test',1,'test','0','ready',true,2,?)""",
+                       (cid, cid, "happy" if i % 2 else "sad", cid + ".wav"))
+            db.execute("insert into clip_reviews values(?, '[]', '', true, 'now')", (cid,))
+    assert owner.put(route, json=resume).json() == {"paused": False, "version": 3}
+    assert store.rows("select manifest from study_releases")[0]["manifest"] == pool.model_dump_json()
+    assert owner.post(API + "logout").is_success
+    assert owner.put(route, json=pause).status_code == 401

@@ -1183,29 +1183,31 @@ def test_english_fleurs_source_is_distinct():
 
 
 @pytest.mark.parametrize("study", [[f"{i:032x}" for i in range(16)]], indirect=True)
-def test_hindi_owner_release_and_private_phone_test(study, monkeypatch, request):
+@pytest.mark.parametrize("lang", ["hi", "en"])
+def test_owner_release_and_private_phone_test(study, monkeypatch, request, lang):
+    prefix = lang.upper()
     from hashlib import sha256
 
     ids = request.node.callspec.params["study"]
     pool = b.Study(
-        clips=ids, checks=CHECKS, human_reviewed=True, language="hi", per_listener=15
+        clips=ids, checks=CHECKS, human_reviewed=True, language=lang, per_listener=15
     )
     with b.transaction() as run:
-        run("update experiments set language='hi-IN'")
+        run("update experiments set language=?", lang + "-IN")
         run("""insert into experiment_details(experiment_id,sentence_count,settings)
             select id,1,'{}' from experiments""")
-        run("insert into study_releases values('hi',?,'now')", pool.model_dump_json())
-    monkeypatch.setenv("HI_RELEASE", "public")
-    monkeypatch.setenv("HI_SHARING_APPROVED", "yes")
-    monkeypatch.delenv("HI_PHONE_VERIFIED", raising=False)
-    monkeypatch.delenv("HI_STUDY", raising=False)
+        run("insert into study_releases values(?,?,'now')", lang, pool.model_dump_json())
+    monkeypatch.setenv(prefix + "_RELEASE", "public")
+    monkeypatch.setenv(prefix + "_SHARING_APPROVED", "yes")
+    monkeypatch.delenv(prefix + "_PHONE_VERIFIED", raising=False)
+    monkeypatch.delenv(prefix + "_STUDY", raising=False)
     original = pool.model_dump_json()
-    code = v.PUBLIC_CODES["hi"]
+    code = v.PUBLIC_CODES[lang]
     client = browser()
     state_url = "/api/state?lang=" + code
-    monkeypatch.setenv("HI_OWNER_ROUND", "0" * 64)
+    monkeypatch.setenv(prefix + "_OWNER_ROUND", "0" * 64)
     assert client.get(state_url).status_code == 403
-    monkeypatch.setenv("HI_OWNER_ROUND", sha256(original.encode()).hexdigest())
+    monkeypatch.setenv(prefix + "_OWNER_ROUND", sha256(original.encode()).hexdigest())
     assert b.owner_round(pool)
     assert not b.owner_round(pool.model_copy(update={"language": "te"}))
     assert not b.owner_round(pool.model_copy(update={"per_listener": 12}))
@@ -1213,11 +1215,11 @@ def test_hindi_owner_release_and_private_phone_test(study, monkeypatch, request)
     assert not b.owner_round(pool.model_copy(update={"scene": CHECK}))
     assert code in client.get("/languages").text
     assert client.get(state_url).json()["total"] == 15
-    monkeypatch.setenv("HI_SHARING_APPROVED", "no")
+    monkeypatch.setenv(prefix + "_SHARING_APPROVED", "no")
     assert client.get(state_url).status_code == 403
-    monkeypatch.setenv("HI_SHARING_APPROVED", "yes")
+    monkeypatch.setenv(prefix + "_SHARING_APPROVED", "yes")
     key = "x" * 36
-    monkeypatch.setenv("HI_PILOT_KEY", key)
+    monkeypatch.setenv(prefix + "_PILOT_KEY", key)
     client.headers["x-pilot"] = "invalid"
     assert client.get(state_url).status_code == 403
 
@@ -1225,20 +1227,20 @@ def test_hindi_owner_release_and_private_phone_test(study, monkeypatch, request)
     for mode, invitation in [("pilot", key), ("public", "")]:
         client.headers["x-pilot"] = invitation
         assert client.get(state_url).json()["stage"] == "join"
-        state = client.post("/api/join?lang=hi", json=dict(PROFILE, token=mode)).json()
+        state = client.post("/api/join?lang=" + lang, json=dict(PROFILE, token=mode)).json()
         for _ in range(2):
-            assert client.get(state["audio"] + "?lang=hi").is_success
+            assert client.get(state["audio"] + "?lang=" + lang).is_success
             study[0] += 3
             state = client.post(
-                "/api/check?lang=hi",
+                "/api/check?lang=" + lang,
                 json={"step": state["step"], "response": check_answer(state)},
             ).json()
         for i in range(15):
             assert state["stage"] == "vote" and state["number"] == i + 1
-            assert client.get(state["audio"] + "?lang=hi").is_success
+            assert client.get(state["audio"] + "?lang=" + lang).is_success
             study[0] += 3
             state = client.post(
-                "/api/vote?lang=hi", json={"step": state["step"], "emotion": "unsure"}
+                "/api/vote?lang=" + lang, json={"step": state["step"], "emotion": "unsure"}
             ).json()
         assert state["stage"] == "done"
     with b.transaction() as run:
@@ -1248,10 +1250,48 @@ def test_hindi_owner_release_and_private_phone_test(study, monkeypatch, request)
                 on l.id=v.listener_id where l.cohort=?""", v.round_key(mode, pool)
             ).fetchone()["n"] == 15
         run("update clip_reviews set reviewed=false where clip_id=?", ids[0])
-        run("insert into review_invites values('r','hi-IN',0,false,'now')")
+        run("insert into review_invites values('r',?,0,false,'now')", lang + "-IN")
         run(
             "insert into review_items values('r','clip',?,1,'revise','check',1)",
             ids[1],
         )
         assert len(v.candidates(run, pool, "", "")) == 14
     assert browser().get(state_url).status_code == 403
+
+
+def test_managed_pause_blocks_public_activity_and_preserves_progress(study, monkeypatch):
+    pool = b.Study.model_validate_json(os.environ["TA_STUDY"])
+    monkeypatch.setenv("MANAGED_LANGUAGES", "ta")
+    monkeypatch.setenv("TA_PILOT_KEY", "k" * 32)
+    code = v.PUBLIC_CODES["ta"]
+    state_url = "/api/state?lang=" + code
+    client = browser()
+    with b.transaction() as run:
+        run("insert into study_releases values('ta',?,'now')", pool.model_dump_json())
+    # Environment fallback cannot accidentally bypass missing controls.
+    assert client.get(state_url).status_code == 403
+    with b.transaction() as run:
+        run("insert into study_publications values('ta',?,false,1,'now')", b.round_digest(pool))
+    state = passed(client, study)
+    assert client.get(state["audio"]).is_success
+    study[0] += 3
+    answer = {"step": state["step"], "emotion": "unsure"}
+    with b.transaction() as run:
+        run("update study_publications set paused=true")
+    assert code not in client.get("/languages").text
+    assert client.get(state_url).status_code == client.get("/api/state").status_code == 423
+    assert client.post("/api/vote", json=answer).status_code == 423
+    assert client.get(state["audio"]).status_code == 423
+    assert client.get(state_url, headers={"x-pilot": "bad"}).status_code == 403
+    pilot = client.get(state_url, headers={"x-pilot": "k" * 32})
+    assert pilot.json()["stage"] == "join"
+    with b.transaction() as run:
+        assert not run("select 1 from votes").fetchone()
+        run("update study_publications set paused=false")
+    assert code in client.get("/languages").text
+    assert client.get(state_url).json()["step"] == state["step"]
+    assert client.post("/api/vote", json=answer).json()["number"] == 2
+    with b.transaction() as run:
+        run("update study_publications set round_digest=?", "0" * 64)
+    assert client.get(state_url).status_code == 403
+    assert client.get(state_url, headers={"x-pilot": "k" * 32}).status_code == 403

@@ -132,9 +132,14 @@
 <div id="listeningList"></div>
 </div>
 <div id="launchPanel" class="panel stack" hidden>
-<div class="between pilotHeading"><h2>Prepare a private round</h2>
+<section id="publicRounds" class="stack" hidden aria-labelledby="liveTitle">
+<div class="between"><h2 id="liveTitle">Public voting</h2><button type="button" id="refreshRounds" class="link">Refresh status</button></div>
+<div id="liveCards"></div>
+<small>Copy link shares the public ballot. Test on phone opens a private session. Test votes stay out of public results.</small>
+</section>
+<div class="between pilotHeading"><h2 id="selectionTitle">Prepare a private round</h2>
 <button id="showPilot" type="button" class="primary" hidden>Test on phone</button></div>
-<p>Choose up to 100 reviewed recordings. Each listener gets a mix of distinct clips, favoring clips with fewer completed votes. Close any active round before replacing it.</p>
+<p id="selectionHint">Choose up to 100 reviewed recordings. Each listener gets a mix of distinct clips, favoring clips with fewer completed votes.</p>
 <div class="fields"><label>Language<select id="releaseLang"></select></label><label>Pool<select id="releasePool"></select></label>
 <label>Clips per listener<select id="roundSize" aria-describedby="roundSummary"><option value="12">12 clips</option><option value="15">15 clips</option></select></label></div>
 <div id="pilotMetrics" hidden><b>Private study pilots</b>
@@ -142,6 +147,7 @@
 <small>All saved rounds for this language, including unfinished sessions. Excluded from public results. Use Refresh reviews to update.</small></div>
 <p id="roundSummary" role="status"></p>
 <div id="releaseItems" class="checklist"></div>
+<div class="stack" id="privateEditor">
 <h2>Language check</h2>
 <p>Listeners hear two short, randomly chosen prompts before voting. They enter a number or time for each. Both must be correct. Replays are welcome.</p>
 <label id="hostedLabel" hidden><input type="checkbox" id="hostedChecks" value=""> Use the four verified hosted listening checks</label>
@@ -158,7 +164,7 @@
 </div>
 <label><input type="checkbox" id="humanOK"> A fluent speaker verified the recordings, questions and correct answers. Each prompt is separate from the study.</label>
 <p>Saving replaces this language’s private selection. It leaves the voting settings unchanged.</p>
-<button class="primary" id="release">Save private selection</button><p id="savedRelease"></p>
+<button class="primary" id="release">Save private selection</button></div><p id="savedRelease"></p>
 </div></section>
 <section id="scenes" hidden>
 <div class="intro"><div><h1>Scene <em>studio</em></h1><p>Assign voices, compare takes and stitch the winning lines. Scene responses stay out of study results.</p></div></div>
