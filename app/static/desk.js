@@ -12,6 +12,7 @@ function selectLanguage(lang){
  const names=data.languages[lang].voices
  $('#voice').replaceChildren(...names.map(v=>new Option(voiceName(v),v)))
  if(!names.length)$('#voice').add(new Option('Configure a verified voice first',''))
+ configureVoices(lang)
  $('#sentence').lang=lang
  $('#sample').hidden=lang!=='ta-IN'
  $('#sentence').placeholder=lang==='ta-IN'?'தமிழில் ஒரு வாக்கியத்தை எழுதுங்கள்…':'Enter one line in '+data.languages[lang].name
@@ -77,6 +78,7 @@ function displayGroup(){
  $('#original').textContent=group?.original||'Save a source to start.'
  if(!group)return
  $('#englishRef').value=group.reference_text
+ $('#useEnglish').disabled=!group.confirmed
  $('#confirmRef').textContent=group.confirmed?'Reference approved · save edits':'Approve reference'
  $('#targets').replaceChildren()
  for(const [lang,item] of Object.entries(data.languages)){
@@ -115,6 +117,13 @@ function displayGroup(){
  }
  estimate()
 }
+$('#englishRef').oninput=()=>$('#useEnglish').disabled=!group.confirmed||group.reference_text!==$('#englishRef').value
+$('#useEnglish').onclick=()=>{
+ if(!group.confirmed||group.reference_text!==$('#englishRef').value)return
+ clearDraft();selectLanguage('en-IN');$('#pair').value=''
+ $('#sentence').value=group.reference_text
+ preview();show('new')
+}
 function estimate(){
  const langs=checked($('#targets'))
  let forward=0,back=0
@@ -152,7 +161,7 @@ function checklist(el,rows,onSelect){
  el.append(count,button('Select all',()=>{el.querySelectorAll('input').forEach(x=>x.checked=true);update()},'link'),button('Clear',()=>{el.querySelectorAll('input').forEach(x=>x.checked=false);update()},'link'))
  for(const c of rows){
   const row=choice(c.id,false)
-  row.lastChild.textContent=c.wording||[title(c.intended_emotion),'Take '+c.take_no,isLong(c)?'Long':'',c.sentence].filter(Boolean).join(' · ')
+  row.lastChild.textContent=c.wording||[title(c.intended_emotion),voiceName(c.voice),'Take '+c.take_no,isLong(c)?'Long':'',c.sentence].filter(Boolean).join(' · ')
   el.append(row)
  }
  el.onchange=update;update()
@@ -267,7 +276,7 @@ function describeRound(count){
 $('#roundSize').onchange=()=>describeRound(checked($('#releaseItems')).length)
 function releaseItems(){
  const lang=$('#releaseLang').value
- checklist($('#releaseItems'),clips.filter(c=>c.language===lang&&c.active&&!local(c)&&c.status==='ready'&&c.duration<=30&&(c.scene_id||'')===$('#releasePool').value&&
+ checklist($('#releaseItems'),clips.filter(c=>c.language===lang&&c.active&&!local(c)&&c.status==='ready'&&c.duration<=30&&emotions.includes(c.intended_emotion)&&!/[<\[]/.test(c.sentence)&&(c.scene_id||'')===$('#releasePool').value&&
  ((lang==='ta-IN'&&c.reviewed)||desk.items.find(x=>x.target===c.id&&x.decision)?.decision==='approved')),describeRound)
 }
 

@@ -88,7 +88,7 @@ async function show(data){
   $('#error').hidden=$('#status').hidden=true
   $('#intro').hidden=data.position!==0
   form.hidden=$('footer').hidden=false
-  $('#language').textContent=data.name+' · '+data.native
+  $('#language').textContent=data.name===data.native?data.name:data.name+' · '+data.native
   $('#number').textContent=(data.position+1)+' of '+data.total
   $('progress').max=data.total
   $('progress').value=data.position

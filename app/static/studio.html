@@ -40,7 +40,7 @@
 </div>
 </section>
 <section id="new" hidden>
-<div class="intro"><div><h1>New <em>experiment</em></h1><p>Compare how one voice delivers the same line.</p></div></div>
+<div class="intro"><div><h1>New <em>experiment</em></h1><p>Hear the same words across voices and emotions.</p></div></div>
 <form id="setup">
 <div class="panel">
 <div class="between"><label for="sentence">Study sentence</label><small id="length"></small></div>
@@ -48,15 +48,23 @@
 <div class="between"><small>Use the selected script · one line</small><button type="button" id="sample" class="link">Use sample ↗</button></div>
 <div class="fields">
 <label>Language<select id="language"><option value="ta-IN">Tamil · தமிழ்</option></select></label>
-<label>Voice<select id="voice"></select></label>
+<label>Voice plan<select id="voicePlan"><option value="pair">Compare two voices</option><option value="mix">Pairs by emotion</option><option value="single">Single voice</option></select></label>
 <label>Takes per emotion<select id="takes"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
 </div>
-<details><summary>Study controls</summary><label>Matched passage group (optional)<input id="pair" maxlength="64" placeholder="Same label for 1, 2, 4 and 6 sentences"></label>
+<div id="sharedVoices" class="voiceGrid">
+<label><span id="firstLabel">Voice A</span><select id="voice"></select></label>
+<label id="secondLabel">Voice B<select id="secondVoice"></select></label>
+</div>
+<p id="voiceHint" class="draftNote"></p>
+<details><summary>Study controls</summary>
+<label>Emotion placement<select id="placement"><option value="sentence">Start each sentence · up to two</option><option value="passage">Start once · passage study</option></select></label><label>Matched passage group (optional)<input id="pair" maxlength="64" placeholder="Same label for 1, 2, 4 and 6 sentences"></label>
 <button type="button" id="prism" class="link">Check wording with Prism</button><p id="cue"></p></details>
 <p id="draftStatus"></p>
 <div class="between"><b>Emotions</b><button type="button" id="all" class="link">Select all</button></div>
 <div id="emotions" class="choices"></div>
-<p>Neutral leaves out the emotion tag.</p>
+<div id="voicePairs" hidden></div>
+<p id="wordingTip" class="draftNote"></p>
+<details id="requestPreview"><summary>Preview speech requests</summary><div id="taggedLines"></div></details>
 </div>
 <aside class="panel summary">
 <div class="kicker">LIVE GENERATION</div>
@@ -86,6 +94,7 @@
 <label>Saved lines<select id="sources"></select></label><p id="original"></p>
 <div id="referenceBox" hidden><label>English reference<textarea rows="2" id="englishRef"></textarea></label>
 <button class="link" id="confirmRef">Approve reference</button>
+<button id="useEnglish">Use approved English in Create</button>
 <div id="targets" class="choices"></div><p id="calls"></p><button class="primary" id="translate">Translate selected</button></div>
 </div><div id="draftList"></div></div>
 <div id="invitePanel" hidden class="stack">
@@ -138,7 +147,9 @@
 <details class="panel" id="scriptBox"><summary>New scene</summary>
 <div class="stack">
 <div class="fields"><label>Title<input id="sceneName" maxlength="100"></label><label>Language<select id="sceneLang"></select></label><label>Takes per line<select id="sceneTakes"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label></div>
-<textarea id="scriptText" maxlength="4000" rows="5" placeholder="Paste one spoken line per row, without labels or tags"></textarea>
+<textarea id="scriptText" maxlength="4000" rows="5" placeholder="One spoken line per row. Choose the style after editing."></textarea>
+<div id="soundTools" class="tools" aria-label="Insert sound at cursor"></div>
+<small>Use one or two sentences per line. Pick the opening style below. To switch back to normal, type a matching close between words, such as &lt;/sad&gt;. Reserve Lust for adult romance. Extra styles, sounds and mixed delivery require manual take selection.</small>
 <div class="tools"><button id="manual">Edit lines</button><button class="link" id="suggest">Suggest speakers &amp; emotions · 105B</button></div>
 <div id="scriptLines"></div><button id="sceneCreate" class="primary" disabled>Review &amp; generate</button>
 </div></details>

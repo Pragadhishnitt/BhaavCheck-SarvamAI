@@ -212,3 +212,16 @@ th{position:sticky;top:0;background:#f5f3ee;color:#525167}
 .listenItem{margin-top:16px;line-height:1.6}
 .reviewNote{border-left:3px solid #efad77;padding-left:10px;white-space:pre-wrap}
 #listeningCount{color:var(--green);font-weight:680}
+.voiceGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin:8px 0 14px}
+.voiceGrid label,.voiceGrid select,#setup>*,#scriptLines>*{min-width:0}
+.voiceGrid select,#scriptLines select{font-size:14px;text-overflow:ellipsis}
+.pairRow{padding:14px 0 0;border-top:1px solid var(--line)}
+#voicePairs{margin-top:16px}
+#requestPreview code,#scriptLines code{display:block;font:14px/1.6 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#faf8f2;padding:10px;border-radius:10px;margin:8px 0 14px}
+#scriptLines .fields{padding:6px 0 12px;margin-bottom:0}
+#scriptLines strong{overflow-wrap:anywhere}
+#scriptLines>div{margin-block:10px;padding-block:14px}
+#scriptLines .invalid{color:#9e3512}
+#setup details[open] label{display:block;margin-block:16px}
+#soundTools{gap:6px}
+#soundTools button{font-size:13px}

@@ -1,6 +1,8 @@
 import base64
 import json
 import os
+import math
+from contextlib import nullcontext
 import re
 import time
 import unicodedata
@@ -12,6 +14,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from app import lab, store
+from app.voices import voices
 
 FLAGS = [
     "Missing word",
@@ -61,6 +64,8 @@ def clean(value):
 
 def words(s):
     s = re.sub(r"<[^>]*>", "", unicodedata.normalize("NFC", s))
+    for marker in lab.SOUNDS:
+        s = s.replace(marker, " ")
     return "".join(
         " " if unicodedata.category(c).startswith("P") else c for c in s
     ).split()
@@ -76,22 +81,52 @@ def compare(text, transcript):
     return {"missing": missing, "extra": extra}
 
 
-class Experiment(BaseModel):
+class Wording(BaseModel, extra="forbid"):
     sentence: str = Field(min_length=1, max_length=500)
     language: str = "ta-IN"
-    voice: str
-    emotions: list[str] = Field(min_length=1, max_length=5)
+    per_sentence: bool = False
     takes: int = Field(default=3, ge=1, le=5)
     live: bool = False
     confirm_calls: int = 0
     draft_id: str | None = None
     pair_group: str | None = Field(default=None, max_length=64)
+
+
+class Experiment(Wording):
+    voice: str
+    emotions: list[str] = Field(min_length=1, max_length=5)
     scene_id: str | None = None
     line_order: int | None = Field(default=None, ge=1, le=100)
     speaker: str | None = Field(default=None, max_length=60)
 
 
-def create(data, source="studio", imported=None):
+class Comparison(Wording):
+    # Each selected emotion gets an equal number of takes for both speakers.
+    pairs: dict[str, tuple[str, str]] = Field(min_length=1, max_length=5)
+
+
+def compare_voices(data: Comparison):
+    groups = {}
+    if not data.live or data.confirm_calls != 2 * len(data.pairs) * data.takes:
+        raise HTTPException(422, "Confirm the exact call count for both voices.")
+    allowed = voices(data.language)
+    for emotion, pair in data.pairs.items():
+        if emotion not in lab.EMOTIONS or pair[0] == pair[1] or any(v not in allowed for v in pair):
+            raise HTTPException(422, "Choose two different voices in the study language.")
+        for voice in pair:
+            groups.setdefault(voice, []).append(emotion)
+    common = data.model_dump(exclude={"pairs", "confirm_calls"})
+    comparison = uuid4().hex
+    # Use the existing per-voice experiment schema, committing the whole plan once.
+    with store.connection() as db:
+        return [
+            create(Experiment(**common, voice=v, emotions=labels, confirm_calls=len(labels)*data.takes),
+                   db=db, comparison=comparison)
+            for v, labels in groups.items()
+        ]
+
+
+def create(data, source="studio", imported=None, *, db=None, comparison=None):
     if not data.live:
         raise HTTPException(422, "Studio only accepts confirmed live batches.")
     if data.voice not in voices(data.language) or len(set(data.emotions)) != len(
@@ -108,12 +143,12 @@ def create(data, source="studio", imported=None):
         )
     try:
         prompts = {
-            e: lab.prompt(data.sentence, e, data.language) for e in data.emotions
+            e: lab.prompt(data.sentence, e, data.language, scene=bool(data.scene_id), per_sentence=data.per_sentence) for e in data.emotions
         }
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     eid = uuid4().hex if imported is None else source
-    with store.connection() as db:
+    with (store.connection() if db is None else nullcontext(db)) as db:
         if (
             imported is not None
             and store.execute(
@@ -180,6 +215,8 @@ def create(data, source="studio", imported=None):
                 takes=data.takes,
                 emotions=data.emotions,
                 codec="wav",
+                per_sentence=data.per_sentence,
+                comparison=comparison,
             )
         )
         store.execute(
@@ -238,15 +275,6 @@ def create(data, source="studio", imported=None):
     return eid
 
 
-def voices(lang):
-    if lang not in lab.LANGUAGES:
-        return []
-    names = lab.LANGUAGES[lang]["voice"].split(",")
-    if lang == "ta-IN":
-        names += os.getenv("STUDIO_EXTRA_VOICES", "").split(",")
-    return list(dict.fromkeys(v.strip() for v in names if v.strip()))
-
-
 def import_local():
     if store.REMOTE:
         raise HTTPException(403, "Local imports are disabled on hosted storage.")
@@ -274,7 +302,7 @@ def import_local():
 
 
 SELECT = """select c.*,e.sentence,e.language,e.voice,e.is_mock,e.created_at,e.source,
- d.scene_id,d.line_order,d.speaker,d.draft_id,d.pair_group,d.sentence_count,r.flags,r.notes,r.reviewed from clips c join experiments e on c.experiment_id=e.id
+ d.scene_id,d.line_order,d.speaker,d.draft_id,d.pair_group,d.sentence_count,d.settings,r.flags,r.notes,r.reviewed from clips c join experiments e on c.experiment_id=e.id
  left join experiment_details d on d.experiment_id=e.id left join clip_reviews r on c.id=r.clip_id """
 
 
@@ -294,6 +322,9 @@ def library(eid=None):
         *([eid] if eid else []),
     )
     for r in rows:
+        settings = json.loads(r.pop("settings") or "{}")
+        r["per_sentence"] = settings.get("per_sentence", False)
+        r["comparison"] = settings.get("comparison")
         for field in ("flags", "warnings"):
             r[field] = json.loads(r[field] or "[]")
         r.update(
@@ -323,13 +354,17 @@ def generate(cid, paid):
         r["experiment_id"],
     ):
         raise HTTPException(409, "This draft changed. Review its latest version first.")
+    history = json.loads(r["history"])
+    if history:
+        wait = math.ceil(history[-1].get("retry_at", 0) - time.time())
+        if wait > 0:
+            raise HTTPException(429, f"Wait {wait} seconds before retrying.", headers={"Retry-After": str(wait)})
     if not store.write(
-        "update clips set status='generating' where id=? and status in ('queued','failed')",
-        cid,
+        "update clips set status='generating' where id=? and status in ('queued','failed') and history=?",
+        cid, r["history"],
     ):
         raise HTTPException(409, "Already started.")
     start = time.monotonic()
-    history = json.loads(r["history"])
     meta = {"attempts": 0, "started": now()}
     warnings, request_id = [], None
     try:
@@ -354,7 +389,18 @@ def generate(cid, paid):
         path = store.put(cid, raw)
         err = None
     except Exception as exc:
-        err = f"Generation or storage failed ({getattr(exc, 'status_code', type(exc).__name__)})."
+        status = getattr(exc, "status_code", None)
+        err = {
+            400: "400 · Check text length, spoken words, voice, language and settings.",
+            403: "403 · Check the speech API key and access.",
+            422: "422 · Confirm speech access for this account with Sarvam.",
+        }.get(status, "Generation or storage failed. Check the request before retrying.")
+        if request_id:
+            err = "Speech returned but saving failed. A retry may cost another call."
+        elif status in (429, 503, 504):
+            delay = math.ceil(lab.retry_delay(getattr(exc, "headers", None) or {}, len(history)))
+            meta["retry_at"] = time.time() + delay
+            err = f"{status} · Service busy. Wait {delay} seconds before retrying, or shorten the line."
         path = duration = None
     ms = round((time.monotonic() - start) * 1000)
     history.append(

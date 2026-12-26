@@ -3,6 +3,7 @@ import io
 import json
 import math
 import os
+import re
 import struct
 import time
 import unicodedata
@@ -41,25 +42,47 @@ for code, start in {
         "range": (chr(start), chr(start + 127)),
         "voice": os.getenv("VOICE_" + code.upper(), ""),
     }
+LANGUAGES["en-IN"] = {"range": ("A", "z"), "voice": os.getenv("VOICE_EN", "")}
 EMOTIONS = ("happy", "sad", "angry", "fear", "neutral")
+SCENE_STYLES = (*EMOTIONS, "confused", "lust", "whisper", "shout")
+SOUNDS = ("[LAUGH]", "[CRY]", "[SIGH]", "[COUGH]")
+SENTENCE_BREAK = re.compile(r"(?<=[.!?।॥…])(\s+)(?=\S)")
 MODEL = os.getenv("TTS_MODEL", "")
 PUBLIC_MODEL = "Sarvam's latest TTS model"
 
 
-def prompt(sentence, emotion, language="ta-IN"):
+def prompt(sentence, emotion, language="ta-IN", *, scene=False, per_sentence=False):
     sentence = unicodedata.normalize("NFC", sentence.strip())
     if language not in LANGUAGES:
         raise ValueError("Unknown language.")
+    if emotion not in (SCENE_STYLES if scene else EMOTIONS):
+        raise ValueError("Choose an available emotion.")
+    prefix = "" if emotion == "neutral" else f"<{emotion}>"
+    plain = sentence
+    close = f"</{emotion}>"
+    if scene:
+        for sound in SOUNDS:
+            plain = plain.replace(sound, "")
+        if prefix and close in plain:
+            before, _, after = plain.partition(close)
+            if not all(any(c.isalpha() for c in part) for part in (before, after)):
+                raise ValueError("Put spoken words before and after a closing tag.")
+            plain = before + after
+    if any(c in plain for c in "<>[]\r\n"):
+        raise ValueError("Use one line. Only Scenes accepts supported sounds and a matching closing tag.")
     lo, hi = LANGUAGES[language]["range"]
-    if any(
-        c.isalpha() and not lo <= c <= hi and 0x900 <= ord(c) < 0xE00 for c in sentence
-    ):
+    if any(c.isalpha() and not lo <= c <= hi and
+           (language == "en-IN" and "LATIN" not in unicodedata.name(c, "") or
+            0x900 <= ord(c) < 0xE00) for c in plain):
         raise ValueError("Check the script of each word.")
-    if not any(lo <= c <= hi and c.isalpha() for c in sentence):
+    if not any(lo <= c <= hi and c.isalpha() for c in plain):
         raise ValueError("Provide a reviewed sentence in the target script.")
-    if any(c in sentence for c in "<>[]\r\n") or emotion not in EMOTIONS:
-        raise ValueError("Use one line without embedded tags and a supported emotion.")
-    tagged = ("" if emotion == "neutral" else f"<{emotion}>") + sentence
+    tagged = prefix + sentence
+    if per_sentence:
+        before, separator, after = sentence.partition(close)
+        if len(SENTENCE_BREAK.findall(plain.strip())) > 1:
+            raise ValueError("Use one or two sentences per request, or choose the passage control.")
+        tagged = prefix + SENTENCE_BREAK.sub(lambda m: m[0] + prefix, before) + separator + after
     if len(tagged) > 500:
         raise ValueError("Tagged text exceeds 500 characters.")
     return sentence, tagged
@@ -100,7 +123,7 @@ def retry_delay(headers, attempt):
                 return max(0, parsedate_to_datetime(value).timestamp() - time.time())
             except (ValueError, TypeError, OverflowError):
                 pass
-    return 2**attempt
+    return 2**min(6, attempt)
 
 
 def convert(client, params, row, first):

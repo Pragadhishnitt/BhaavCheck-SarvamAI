@@ -2,7 +2,7 @@ const $=s=>document.querySelector(s)
 const emotions=['happy','sad','angry','fear','neutral']
 const quantity=(n,word)=>n+' '+word+(n===1?'':'s')
 const title=s=>s[0].toUpperCase()+s.slice(1)
-const voiceName=s=>s.split('_').map(title).filter(v=>v!=='Ta').join(' · ')
+const voiceName=s=>(s||'').split('_').filter((part,i)=>part&&(i!==1||part.length!==2)).map(title).join(' · ')
 const date=c=>new Date(c.created_at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})
 const local=c=>c.source==='local'
 const isLong=c=>c.duration>=10
@@ -80,7 +80,7 @@ function counts(){
  scope.replaceChildren(new Option('All pending takes',''))
  for(const [id,rows] of groups(clips)){
   const c=rows[0]
-  scope.add(new Option(c.sentence+' · '+date(c),id))
+  scope.add(new Option(voiceName(c.voice)+' · '+c.sentence+' · '+date(c),id))
  }
  if([...scope.options].some(o=>o.value===prev))scope.value=prev
 }
@@ -90,6 +90,7 @@ async function load(){
  clips=[...db.clips,...files.filter(c=>!db.clips.some(x=>x.source===c.experiment_id.slice(6)))].sort((a,b)=>b.created_at.localeCompare(a.created_at))
  $('#storage').textContent=data.remote?'Private Supabase · Local files stay on this device':'Local storage'
  configureLanguages()
+ configureSounds()
  $('#sttLabel').hidden=!data.stt
  counts()
  preview()
@@ -260,7 +261,7 @@ function render(keepPlaying=false){
   const c=batch[0]
   const b=button('',()=>{selected=id;emotion='';render();if(innerWidth<761)panel.scrollIntoView({block:'start'})},'batch'+(id===selected?' active':''))
   const labels=[...new Set(batch.map(c=>title(c.intended_emotion)))].join(' · ')
-  b.append(node('small',(batch.some(isLong)?'Long · ':'')+labels,'kicker'),node('strong',c.sentence),node('small',quantity(batch.length,'take')+' · '+date(c)))
+  b.append(node('small',(batch.some(isLong)?'Long · ':'')+labels,'kicker'),node('strong',c.sentence),node('small',voiceName(c.voice)),node('small',quantity(batch.length,'take')+' · '+date(c)))
   list.append(b)
  }
  if(!selected){
@@ -313,9 +314,10 @@ function render(keepPlaying=false){
  },'link'))
  foot.append(node('small',local(c)?'Audio and notes stay on this computer.':''))
  if(local(c))foot.append(button('Blind listen ↗',()=>location.href='/lab'))
- foot.append(button('Reuse settings',()=>{
+ if(!c.scene_id)foot.append(button('Reuse settings',()=>{
   $('#sentence').value=c.sentence
-  clearDraft();selectLanguage(c.language);$('#voice').value=c.voice
+  clearDraft();selectLanguage(c.language);$('#voicePlan').value='single';$('#voice').value=c.voice
+  $('#placement').value=c.per_sentence?'sentence':'passage'
   draftId=c.draft_id||null;$('#pair').value=c.pair_group||''
   const original=clips.filter(x=>x.experiment_id===selected)
   $('#takes').value=Math.max(...original.map(x=>x.take_no))
@@ -329,7 +331,7 @@ function resetFilters(){
  emotion=''
 }
 for(const id of ['#search','#emotion','#state'])$(id).oninput=()=>{emotion='';render()}
-for(const e of emotions)$('#emotion').add(new Option(title(e),e))
+for(const e of [...emotions,'confused','lust','whisper','shout'])$('#emotion').add(new Option(title(e),e))
 $('#emotion').prepend(new Option('Emotion','',true,true))
 
 $('#scope').onchange=()=>{focusId='';review()}
@@ -412,18 +414,82 @@ $('#all').onclick=()=>{
  $('#emotions').querySelectorAll('input').forEach(i=>i.checked=!all)
  preview()
 }
+function voiceOptions(names){
+ return names.map(v=>new Option(voiceName(v),v))
+}
+function configureVoices(lang){
+ const {voices,suggestions={}}=data.languages[lang],plan=$('#voicePlan')
+ for(const option of plan.options)option.disabled=option.value!=='single'&&voices.length<2
+ plan.value=voices.length>=2&&lang!=='ta-IN'?'pair':'single'
+ $('#placement').value=lang==='ta-IN'?'passage':'sentence'
+ $('#secondVoice').replaceChildren(...voiceOptions(voices))
+ $('#secondVoice').selectedIndex=1
+ $('#voicePairs').replaceChildren()
+ for(const label of emotions){
+  const row=node('div','','pairRow')
+  row.dataset.mood=label
+  row.append(node('b',title(label)))
+  const grid=node('div','','voiceGrid')
+  const picks=suggestions[label]||voices.slice(0,2)
+  for(const [i,voice] of picks.entries()){
+   const input=node('select')
+   input.ariaLabel=title(label)+' voice '+(i?'B':'A')
+   input.replaceChildren(...voiceOptions(voices));input.value=voice
+   grid.append(input)
+  }
+  row.append(grid);$('#voicePairs').append(row)
+ }
+}
+function planSummary(params){
+ if(!params.pairs)return voiceName(params.voice)+' · '+params.emotions.map(title).join(', ')
+ const [a,b]=Object.values(params.pairs)[0]
+ if(Object.values(params.pairs).every(pair=>pair[0]===a&&pair[1]===b)){
+  return voiceName(a)+' + '+voiceName(b)+'\n'+Object.keys(params.pairs).map(title).join(', ')
+ }
+ return Object.entries(params.pairs).map(([e,pair])=>title(e)+' · '+pair.map(voiceName).join(' + ')).join('\n')
+}
 function preview(){
- const list=checked($('#emotions')),takes=Number($('#takes').value),total=list.length*takes
+ const list=checked($('#emotions')),takes=Number($('#takes').value)
+ const plan=$('#voicePlan').value,single=plan==='single',mix=plan==='mix'
+ const total=list.length*takes*(single?1:2),pairs={}
+ const voice=$('#voice').value,language=$('#language').value
+ $('#sharedVoices').hidden=mix;$('#secondLabel').hidden=single
+ $('#firstLabel').textContent=single?'Voice':'Voice A'
+ $('#voicePairs').hidden=!mix
+ for(const row of $('#voicePairs').children){
+  const label=row.dataset.mood
+  row.hidden=!list.includes(label)
+  if(!row.hidden&&!single)pairs[label]=mix?Array.from(row.querySelectorAll('select'),s=>s.value):[voice,$('#secondVoice').value]
+ }
+ const invalidPair=Object.values(pairs).some(([a,b])=>!a||!b||a===b)
+ $('#voiceHint').textContent=!voice?'Add a verified voice for this language in the private catalogue.':
+  invalidPair?'Choose two different voices for each emotion.':
+  mix?'Suggested by style. Compare voices within each emotion. Switching speakers can affect comparisons across emotions.':
+  single?'Use a single voice for a quick audition.':'Both voices receive the same text, emotions and take count. Try one take first to check pronunciation.'
  const sentence=$('#sentence').value.trim().normalize('NFC')
- const size=Array.from(sentence).length+Math.max(0,...list.map(e=>e==='neutral'?0:e.length+2))
- $('#sentence').setCustomValidity(size>500?'Shorten the sentence to fit the emotion tag.':'')
- $('#length').textContent=size+' / 500 incl. tag'
- $('#total').textContent=total+(total===1?' take':' takes')
- $('#cost').textContent=quantity(list.length,'emotion')+' × '+quantity(takes,'take')+'\n'+quantity(total,'synthesis call')+' · '+quantity(data.stt&&$('#stt').checked?total:0,'transcription call')
+ const per_sentence=$('#placement').value==='sentence'
+ const boundary=/(?<=[.!?।॥…])(\s+)(?=\S)/gu
+ const long=per_sentence&&[...sentence.matchAll(boundary)].length>1
+ let size=Array.from(sentence).length
+ $('#taggedLines').replaceChildren()
+ for(const e of list){
+  const tag=e==='neutral'?'':'<'+e+'>'
+  const text=tag+(per_sentence?sentence.replace(boundary,'$1'+tag):sentence)
+  size=Math.max(size,Array.from(text).length)
+  $('#taggedLines').append(node('b',title(e)),node('code',text))
+ }
+ const problem=size>500?'Shorten the line to fit the tags.':long?'Use up to two sentences, or select the passage study in Study controls.':
+  /[<>\[\]\r\n]/.test(sentence)?'Write one plain line. Use Scenes for sounds and closing tags.':''
+ $('#sentence').setCustomValidity(problem)
+ $('#wordingTip').textContent=problem||(/\p{Nd}/u.test(sentence)?'Write numbers in words to guide pronunciation. ':
+  (per_sentence?'Tag each sentence. ':'One opening tag for the whole passage. '))+'Neutral stays untagged.'
+ $('#length').textContent=size+' / 500 incl. tags'
+ $('#total').textContent=quantity(total,'take')
+ $('#cost').textContent=quantity(single?1:2,'voice')+' × '+quantity(list.length,'emotion')+' × '+quantity(takes,'take')+'\n'+quantity(total,'synthesis call')+' · '+quantity(data.stt&&$('#stt').checked?total:0,'transcription call')
  $('#explain').textContent=data.tts?'Uses Sarvam credits. You’ll confirm the exact batch before generation.':'Generation is disabled. Check the live speech settings on the server.'
- $('#run').disabled=busy||!data.tts||!total||!$('#voice').value
+ $('#run').disabled=busy||!data.tts||!total||!voice||invalidPair||!!problem||!sentence
  $('#all').textContent=list.length===5?'Clear all':'Select all'
- return {sentence, draft_id:draftId,pair_group:$('#pair').value,voice:$('#voice').value,language:$('#language').value,emotions:list,takes,live:true,confirm_calls:total}
+ return {sentence,draft_id:draftId,pair_group:$('#pair').value,language,per_sentence,takes,live:true,confirm_calls:total,...(single?{voice,emotions:list}:{pairs})}
 }
 $('#setup').oninput=preview
 function setBusy(value){
@@ -440,14 +506,15 @@ async function generate(rows,stt){
  selected=rows[0].experiment_id
  try{
   for(const [i,c] of rows.entries()){
-   $('#progress').textContent='Generating '+(i+1)+' of '+rows.length+' · '+title(c.intended_emotion)+' · Take '+c.take_no+'. Keep this page open.'
+   if(i&&selected===rows[i-1].experiment_id)selected=c.experiment_id
+   $('#progress').textContent=voiceName(c.voice)+' · Generating '+(i+1)+' of '+rows.length+' · '+title(c.intended_emotion)+' · Take '+c.take_no+'. Keep this page open.'
    c.status='generating'
    if(i===0)show('library')
    else if(tab==='library'&&selected===c.experiment_id)render(true)
    const path='clips/'+c.id+'/'
    const result=await api(path+'generate?paid=true',{})
    Object.assign(c,result,{status:result.error?'failed':'ready'})
-   if(result.error){message('Stopped after a failed take. Check credits before retrying.',true);return}
+   if(result.error){message(result.error+' Batch paused. Review before retrying.',true);return}
    counts()
    if(stt&&c.duration<=30){
     $('#progress').textContent='Transcribing take '+(i+1)+' of '+rows.length+'…'
@@ -462,22 +529,23 @@ async function generate(rows,stt){
  }finally{
   setBusy(false)
   counts()
-  if(tab==='library'&&selected===rows[0].experiment_id)render(true)
+  if(tab==='library')render(true)
  }
 }
 $('#setup').onsubmit=async e=>{
  e.preventDefault()
  if(busy||!data.tts)return
  const params=preview(),stt=data.stt&&$('#stt').checked
+ if($("#run").disabled)return
  if(!params.sentence||/[<>\[\]\r\n]/.test(params.sentence)){
   message('Use one line of text without tags.');return
  }
  if(!await confirmCost('Generate '+params.confirm_calls+' paid take'+(params.confirm_calls===1?'':'s')+'?',
-    params.sentence+'\n\n'+voiceName(params.voice)+' · '+params.emotions.map(title).join(', ')+'\n'+$('#cost').textContent+'\n\nAudio will be saved '+(data.remote?'in private Supabase.':'on this computer.'),'Use credits & generate'))return
+    params.sentence+'\n\n'+planSummary(params)+'\n'+$('#cost').textContent+'\n\nAudio will be saved '+(data.remote?'in private Supabase.':'on this computer.'),'Use credits & generate'))return
  setBusy(true)
  $('#progress').textContent='Preparing your batch…'
  try{
-  const batch=await api('experiments',params)
+  const batch=await api(params.pairs?'comparisons':'experiments',params)
   clips.unshift(...batch.clips)
   counts()
   await generate(batch.clips,stt)

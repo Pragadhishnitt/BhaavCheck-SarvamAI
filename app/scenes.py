@@ -32,7 +32,7 @@ def validate(lines, script):
         == [s.strip() for s in script.splitlines() if s.strip()],
         "Use exactly one row per original line. Preserve the original wording.",
     )
-    require(all(x.emotion in lab.EMOTIONS and x.speaker.strip() for x in lines))
+    require(all(x.emotion in lab.SCENE_STYLES and x.speaker.strip() for x in lines))
 
 
 @router.post("/suggest")
@@ -93,7 +93,7 @@ def create(data: Scene):
         )
         require(line.voice in studio.voices(data.language))
         try:
-            lab.prompt(line.text, line.emotion, data.language)
+            lab.prompt(line.text, line.emotion, data.language, scene=True, per_sentence=True)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
     sid = uuid4().hex
@@ -116,6 +116,7 @@ def create(data: Scene):
                 live=True,
                 confirm_calls=data.takes,
                 scene_id=sid,
+                per_sentence=True,
                 speaker=line.speaker,
                 line_order=i,
             )
@@ -128,6 +129,10 @@ def winner(rows, override=None):
     valid = [r for r in rows if r["active"] and r["status"] == "ready"]
     if override:
         return next((r["id"] for r in valid if r["id"] == override), None)
+    if rows[0]["intended_emotion"] not in lab.EMOTIONS or any(
+        mark in rows[0].get("sentence", "") for mark in ("[", "<")
+    ):
+        return None  # Expressive scenes require a deliberate manual pick.
     if rows[0]["intended_emotion"] == "neutral":
         return next((r["id"] for r in valid if r["take_no"] == 1), None)
     scored = [r for r in valid if r["votes"] >= 5]

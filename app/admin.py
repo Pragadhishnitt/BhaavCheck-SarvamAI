@@ -4,6 +4,7 @@ import time
 from collections import defaultdict, deque
 from threading import Lock
 
+from app import voices
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
@@ -98,9 +99,12 @@ def library():
                 "name": preparation.LANGUAGES[key[:2]][0],
                 "native": preparation.LANGUAGES[key[:2]][1],
                 "voices": studio.voices(key),
+                "suggestions": voices.suggestions(key),
             }
             for key in lab.LANGUAGES
         },
+        "scene_styles": lab.SCENE_STYLES,
+        "sounds": lab.SOUNDS,
         "flags": studio.FLAGS,
         "tts": studio.enabled("TTS") and bool(lab.MODEL),
         "stt": studio.enabled("STT"),
@@ -113,6 +117,12 @@ def library():
 def create(data: studio.Experiment):
     eid = studio.create(data)
     return {"id": eid, "clips": studio.library(eid)}
+
+
+@private.post("/comparisons")
+def compare_voices(data: studio.Comparison):
+    ids = studio.compare_voices(data)
+    return {"clips": [clip for eid in ids for clip in studio.library(eid)]}
 
 
 @private.post("/import")
