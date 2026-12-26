@@ -1,5 +1,5 @@
 'use strict'
-let desk,draftId=null,group
+let desk,draftId=null,draftRevision=null,group
 function languageOptions(el,all=false){
  const prev=el.value
  el.replaceChildren()
@@ -23,7 +23,7 @@ function configureLanguages(){
  selectLanguage($('#language').value)
 }
 function clearDraft(){
- draftId=null;$('#draftStatus').textContent=$('#cue').textContent=''
+ creationQueue.clear();draftId=null;draftRevision=null;$('#draftStatus').textContent=$('#cue').textContent=''
 }
 $('#sentence').addEventListener('input',clearDraft)
 $('#sample').addEventListener('click',clearDraft)
@@ -45,6 +45,7 @@ for(const b of document.querySelectorAll('#deskTabs button'))b.onclick=()=>{
 }
 async function refreshDesk(id=$('#sources').value){
  desk=await api('preparation')
+ creationQueue.sync(desk.drafts)
  $('#products').textContent='Live preparation tools · '+(desk.enabled.join(', ')||'none enabled')
  $('#sources').replaceChildren(...desk.sources.map(s=>new Option(s.original.slice(0,80),s.id)))
  if(desk.sources.some(s=>s.id===id))$('#sources').value=id
@@ -88,28 +89,36 @@ function displayGroup(){
  }
  for(const d of desk.drafts.filter(d=>d.group_id===group.id)){
   const box=node('div','','panel stack'),grid=node('div','','compare'),text=node('textarea')
+  box.dataset.draft=d.id
   text.value=d.wording;text.lang=d.language
   box.append(node('h2',data.languages[d.language].name+' · v'+d.revision))
   for(const [key,val] of [['Original',group.original],['English reference',group.reference_text],['Target draft',text],['Back-translation',d.back_translation||'Stale · select this language above to retry']]){
    const col=node('div');col.append(node('b',key),typeof val==='string'?node('p',val):val);grid.append(col)
   }
-  box.append(grid,node('p','English '+(d.english_reviewed?'approved':'pending')+' · Native '+(d.native_reviewed?'approved':'pending')))
+  const state=d.needs_changes?'Changes requested':d.native_reviewed?'Native approved':'Native review pending'
+  box.append(grid,node('p','English '+(d.english_reviewed?'approved':'pending')+' · '+state+
+   (d.pending_creation?' · In Library → Pending creation':'')))
   const save=button('Save changes',async()=>{
    await api('drafts/'+d.id,{value:text.value,revision:d.revision},'PUT');await refreshDesk()
   })
   save.disabled=true
   const approve=button('Approve English comparison',async()=>{
-   await api('drafts/'+d.id,{value:text.value,confirmed:true,revision:d.revision},'PUT');await refreshDesk()
+   approve.disabled=true
+   try{
+    await api('drafts/'+d.id,{value:text.value,confirmed:true,revision:d.revision},'PUT')
+    await refreshDesk(d.group_id)
+    if(creationQueue.byId(d))message(data.languages[d.language].name+' added to Library → Pending creation.')
+   }finally{if(approve.isConnected)text.oninput()}
   })
-  const use=button('Use approved text',()=>{
-   clearDraft();draftId=d.id;selectLanguage(d.language);$('#pair').value=''
-   $('#sentence').value=d.wording;$('#draftStatus').textContent='Approved translation · v'+d.revision
-   preview();show('new')
+  const use=button(d.pending_creation?'View in Library →':'Create more takes',()=>{
+   if(d.pending_creation)creationQueue.open(d)
+   else creationQueue.configure(d)
   },'primary')
+  use.hidden=!d.english_reviewed||!d.back_translation
   text.oninput=()=>{
    const edited=text.value!==d.wording
    save.disabled=!edited;approve.disabled=edited||d.english_reviewed||!d.back_translation
-   use.disabled=edited||!d.english_reviewed||!d.native_reviewed
+   use.disabled=edited||(!d.pending_creation&&d.needs_changes)
   }
   text.oninput()
   const tools=node('div','','tools');tools.append(save,approve,use)
@@ -117,7 +126,6 @@ function displayGroup(){
  }
  estimate()
 }
-$('#englishRef').oninput=()=>$('#useEnglish').disabled=!group.confirmed||group.reference_text!==$('#englishRef').value
 $('#useEnglish').onclick=()=>{
  if(!group.confirmed||group.reference_text!==$('#englishRef').value)return
  clearDraft();selectLanguage('en-IN');$('#pair').value=''
@@ -125,6 +133,7 @@ $('#useEnglish').onclick=()=>{
  preview();show('new')
 }
 function estimate(){
+ $('#useEnglish').disabled=!group.confirmed||group.reference_text!==$('#englishRef').value
  const langs=checked($('#targets'))
  let forward=0,back=0
  for(const lang of langs){
@@ -277,6 +286,7 @@ $('#roundSize').onchange=()=>describeRound(checked($('#releaseItems')).length)
 function releaseItems(){
  const lang=$('#releaseLang').value
  checklist($('#releaseItems'),clips.filter(c=>c.language===lang&&c.active&&!local(c)&&c.status==='ready'&&c.duration<=30&&emotions.includes(c.intended_emotion)&&!/[<\[]/.test(c.sentence)&&(c.scene_id||'')===$('#releasePool').value&&
+ (!c.draft_id||desk.drafts.some(d=>d.id===c.draft_id&&d.revision===c.draft_revision&&d.english_reviewed&&d.native_reviewed))&&
  ((lang==='ta-IN'&&c.reviewed)||desk.items.find(x=>x.target===c.id&&x.decision)?.decision==='approved')),describeRound)
 }
 

@@ -93,6 +93,7 @@ def local_library():
 def library():
     return {
         "clips": studio.library(),
+        "pending_creation": preparation.studio_drafts(pending_only=True),
         "voices": studio.voices("ta-IN"),
         "languages": {
             key: {

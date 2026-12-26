@@ -89,6 +89,7 @@ class Wording(BaseModel, extra="forbid"):
     live: bool = False
     confirm_calls: int = 0
     draft_id: str | None = None
+    draft_revision: int | None = Field(default=None, ge=1)
     pair_group: str | None = Field(default=None, max_length=64)
 
 
@@ -204,6 +205,10 @@ def create(data, source="studio", imported=None, *, db=None, comparison=None):
             ).fetchone()
             if (
                 not draft
+                or (
+                    data.draft_revision is not None
+                    and data.draft_revision != draft["revision"]
+                )
                 or unicodedata.normalize("NFC", draft["wording"].strip()) != wording
             ):
                 raise HTTPException(
@@ -323,7 +328,7 @@ def import_local():
 
 
 SELECT = """select c.*,e.sentence,e.language,e.voice,e.is_mock,e.created_at,e.source,
- d.scene_id,d.line_order,d.speaker,d.draft_id,d.pair_group,d.sentence_count,d.settings,r.flags,r.notes,r.reviewed from clips c join experiments e on c.experiment_id=e.id
+ d.scene_id,d.line_order,d.speaker,d.draft_id,d.revision as draft_revision,d.pair_group,d.sentence_count,d.settings,r.flags,r.notes,r.reviewed from clips c join experiments e on c.experiment_id=e.id
  left join experiment_details d on d.experiment_id=e.id left join clip_reviews r on c.id=r.clip_id """
 
 

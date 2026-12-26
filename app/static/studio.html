@@ -9,6 +9,7 @@
 <script defer src="/static/studio.js"></script>
 <script defer src="/static/check-recorder.js"></script>
 <script defer src="/static/desk.js"></script>
+<script defer src="/static/creation-queue.js"></script>
 <script defer src="/static/listening-desk.js"></script>
 <script defer src="/static/scenes.js"></script>
 </head>
@@ -28,12 +29,25 @@
 <div id="work" hidden>
 <div id="progress" role="status" hidden></div>
 <section id="library">
-<div class="intro"><div><h1>Your <em>recordings</em></h1><p id="stats"></p></div>
-<button class="primary" data-tab="new">＋ New experiment</button></div>
-<div class="split">
+<div class="intro"><div><h1>Your <em>library</em></h1><p id="stats"></p></div>
+<button class="primary" data-tab="new" id="freshExperiment">＋ New experiment</button></div>
+<div class="libraryTabs" role="group" aria-label="Library view">
+<button id="showRecordings" aria-pressed="true" aria-controls="recordingPane">Recordings</button>
+<button id="showPending" aria-pressed="false" aria-controls="pendingPane">Pending creation <span id="pendingCount">0</span></button>
+</div>
+<div id="pendingPane" hidden>
+<div class="pendingHead"><div><h2>Approved text</h2><p>Choose a translation to set voices, emotions and takes. You’ll confirm the cost before generation.</p></div>
+<button id="syncPending" class="link">↻ Refresh queue</button></div>
+<div class="pendingFilters">
+<input type="search" id="pendingSearch" aria-label="Search pending text" placeholder="Search translations or English reference">
+<select id="pendingLanguage" aria-label="Filter pending text by language"><option value="">All languages</option></select>
+</div>
+<div id="pendingList"></div>
+</div>
+<div class="split" id="recordingPane">
 <aside id="libraryList"><div class="between"><h2>Experiments</h2><button id="refresh" title="Refresh library" aria-label="Refresh library">↻</button></div>
 <input type="search" id="search" aria-label="Search experiments" placeholder="Sentence, voice or request ID">
-<div class="filters"><select id="emotion" aria-label="Emotion"></select><select id="state" aria-label="Status"><option value="">All takes</option><option>Long</option><option>Flagged</option><option>Pending</option><option>Reviewed</option><option>Inactive</option><option>Failed</option><option>Queued</option></select></div>
+<div class="filters"><select id="emotion" aria-label="Emotion"></select><select id="state" aria-label="Status"><option value="">All takes</option><option>Long</option><option>Flagged</option><option value="Pending">Pending review</option><option>Reviewed</option><option>Inactive</option><option>Failed</option><option>Queued</option></select></div>
 <div id="batches"></div>
 </aside>
 <div id="experiment" class="panel" aria-live="polite"></div>
@@ -59,7 +73,7 @@
 <details><summary>Study controls</summary>
 <label>Emotion placement<select id="placement"><option value="sentence">Start each sentence · up to two</option><option value="passage">Start once · passage study</option></select></label><label>Matched passage group (optional)<input id="pair" maxlength="64" placeholder="Same label for 1, 2, 4 and 6 sentences"></label>
 <button type="button" id="prism" class="link">Check wording with Prism</button><p id="cue"></p></details>
-<p id="draftStatus"></p>
+<div id="draftInfo" hidden><p id="draftStatus"></p><div class="tools"><button type="button" id="backToPending" class="link">← Pending creation</button><button type="button" id="reviewTranslation" class="link">Native review</button><button id="editTranslation" class="link" type="button">Edit in Languages</button><button type="button" id="startBlank" class="link">Start blank</button></div></div>
 <div class="between"><b>Emotions</b><button type="button" id="all" class="link">Select all</button></div>
 <div id="emotions" class="choices"></div>
 <div id="voicePairs" hidden></div>
@@ -72,6 +86,10 @@
 <p id="cost"></p>
 <label id="sttLabel" hidden><input type="checkbox" id="stt"> Transcribe each take</label>
 <p id="explain"></p>
+<div id="draftPlan" hidden>
+<button type="button" class="link" id="savePlan">Save setup &amp; return to queue</button>
+<p class="draftNote">Saves voices, emotions, takes and tag placement in this browser. No credits used.</p>
+</div>
 <button class="primary" id="run">Review &amp; generate →</button>
 </aside>
 </form>

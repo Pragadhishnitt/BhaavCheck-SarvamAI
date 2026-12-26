@@ -42,21 +42,34 @@ def one(sql, *args):
     return rows[0]
 
 
-def call(product, target, invoke):
+def call(product, target, invoke, *, raw=False):
     require(studio.enabled(product), "Enable this product in the local studio first.")
     start = time.monotonic()
     result = None
+    header_id = None
     try:
-        result = invoke(
+        response = invoke(
             lab.SarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"], timeout=90)
         )
+        if raw:
+            # Successful Prism bodies can omit the provider's trace identifier.
+            header_id = response.headers.get("x-request-id") or response.headers.get(
+                "x-sarvam-request-id"
+            )
+            result = response.data
+        else:
+            result = response
         return result
     except Exception:
         raise HTTPException(
             502, "Provider request failed. Check access and credits before retrying."
         ) from None
     finally:
-        rid = getattr(result, "request_id", None) or getattr(result, "id", None)
+        rid = (
+            getattr(result, "request_id", None)
+            or getattr(result, "id", None)
+            or header_id
+        )
         store.write(
             "insert into product_requests values(?,?,?,?,?,?,?)",
             uuid4().hex,
@@ -324,7 +337,7 @@ def cue(data: Cue):
     answer = call(
         "PRISM",
         data.language,
-        lambda client: client.decisions.create(
+        lambda client: client.decisions.with_raw_response.create(
             model="sarvam-prism",
             state=text,
             questions={
@@ -336,6 +349,7 @@ def cue(data: Cue):
             },
             request_options={"max_retries": 0},
         ),
+        raw=True,
     ).answers["cue"]
     require(answer.choice in options and set(answer.probabilities) == set(options))
     store.write(
@@ -475,6 +489,33 @@ def phone_pilot(language: str):
     }
 
 
+def studio_drafts(*, pending_only=False):
+    """Derive the queue from current approvals and real batches, including older drafts."""
+    sql = """
+        select d.*, s.reference_text,
+        exists (
+            select 1 from experiment_details x join experiments e on e.id=x.experiment_id
+            where x.draft_id=d.id and x.revision=d.revision and x.scene_id is null
+            and not e.is_mock and e.source='studio'
+        ) as has_batch,
+        (not d.native_reviewed and exists (
+            select 1 from review_items i where i.kind='draft' and i.target=d.id
+            and i.revision=d.revision and i.decision='revise'
+        )) as needs_changes
+        from study_drafts d join study_sources s on s.id=d.group_id
+    """
+    if pending_only:
+        sql += " where d.english_reviewed and trim(d.back_translation)<>''"
+    rows = store.rows(sql + " order by s.created_at desc, d.language, d.id")
+    for row in rows:
+        row["pending_creation"] = bool(
+            row["english_reviewed"] and row["back_translation"].strip() and not row["has_batch"]
+        )
+    if pending_only:
+        rows = [r for r in rows if r["pending_creation"]]
+    return json.loads(studio.clean(json.dumps(rows, ensure_ascii=False)))
+
+
 @router.get("/preparation")
 def preparation():
     return json.loads(
@@ -484,7 +525,7 @@ def preparation():
                     sources=store.rows(
                         "select * from study_sources order by created_at desc"
                     ),
-                    drafts=store.rows("select * from study_drafts order by language"),
+                    drafts=studio_drafts(),
                     invites=store.rows(
                         "select * from review_invites order by created_at desc"
                     ),

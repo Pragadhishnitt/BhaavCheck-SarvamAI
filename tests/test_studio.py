@@ -405,12 +405,16 @@ def test_language_desk(owner, monkeypatch):
         route, json=dict(confirmed=True, value="Updated reference", revision=1)
     ).is_success
     assert owner.post(API + "experiments", json=payload).status_code == 422
-    client.decisions.create.return_value = SimpleNamespace(
-        answers={
-            "cue": SimpleNamespace(
-                choice="sad", probabilities={k: 0.2 for k in lab.EMOTIONS}
-            )
-        }
+    prism = client.decisions.with_raw_response.create
+    prism.return_value = SimpleNamespace(
+        headers={},
+        data=SimpleNamespace(
+            answers={
+                "cue": SimpleNamespace(
+                    choice="sad", probabilities={k: 0.2 for k in lab.EMOTIONS}
+                )
+            }
+        ),
     )
     for _ in range(2):
         assert (
@@ -420,8 +424,11 @@ def test_language_desk(owner, monkeypatch):
             ).json()["prediction"]
             == "sad"
         )
-    assert client.decisions.create.call_count == 1
-    assert client.decisions.create.call_args.kwargs["state"] == original
+    assert prism.call_count == 1
+    assert prism.call_args.kwargs["state"] == original
+    assert store.rows(
+        "select request_id from product_requests where product='PRISM'"
+    ) == [{"request_id": None}]
 
 
 def test_scenes(owner, monkeypatch, batch):
@@ -655,3 +662,129 @@ def test_studio_failures_and_backoff(owner, batch, code):
         response = owner.post(url)
         assert response.status_code == 429 and int(response.headers["retry-after"]) > 0
     assert call.call_count == 1
+
+
+@pytest.mark.parametrize("comparison", [False, True])
+def test_pending_creation_follows_current_approved_revision(
+    owner, monkeypatch, comparison
+):
+    from app import voices
+
+    monkeypatch.setenv("STUDIO_LIVE_TTS", "true")
+    monkeypatch.setattr(
+        voices, "CATALOGUE", {"hi-IN": {"voices": ["a", "b"], "suggestions": {}}}
+    )
+    store.write(
+        "insert into study_sources values('s','The key','en-IN','The key',true,1,'now')"
+    )
+    store.write(
+        "insert into study_drafts values('d','s','hi-IN','चाबी','The key',1,false,false)"
+    )
+
+    def pending():
+        return owner.get(API + "library").json()["pending_creation"]
+
+    def approve(revision):
+        result = owner.put(
+            API + "drafts/d", json=dict(value="चाबी", revision=revision, confirmed=True)
+        )
+        assert result.is_success
+
+    assert not pending()
+    approve(1)
+    approve(1)
+    (draft,) = pending()
+    assert draft["id"] == "d" and draft["revision"] == 1
+    assert draft["reference_text"] == "The key"
+    assert draft["pending_creation"] and not draft["native_reviewed"]
+    assert owner.get(API + "preparation").json()["drafts"] == [draft]
+    assert not studio.library()
+
+    payload = dict(
+        sentence="चाबी",
+        language="hi-IN",
+        draft_id="d",
+        draft_revision=1,
+        live=True,
+        takes=1,
+    )
+    if comparison:
+        route = API + "comparisons"
+        payload.update(pairs={"sad": ["a", "b"]}, confirm_calls=2)
+    else:
+        route = API + "experiments"
+        payload.update(voice="a", emotions=["sad"], confirm_calls=1)
+
+    assert owner.post(route, json=payload).status_code == 422
+    assert len(pending()) == 1 and not studio.library()
+    store.write("update study_drafts set native_reviewed=true")
+    assert pending()[0]["native_reviewed"]
+    assert owner.post(route, json=payload | dict(confirm_calls=99)).is_error
+    assert len(pending()) == 1 and not studio.library()
+    saved = owner.post(route, json=payload)
+    assert saved.is_success
+    assert len(saved.json()["clips"]) == payload["confirm_calls"]
+    assert all(
+        c["draft_id"] == "d" and c["draft_revision"] == 1 for c in studio.library()
+    )
+    assert not pending()
+    assert owner.get(API + "preparation").json()["drafts"][0]["has_batch"]
+
+    # A changed reference invalidates even identical wording. The earlier batch stays intact.
+    assert owner.put(
+        API + "sources/s", json=dict(value="Key", revision=1, confirmed=True)
+    ).is_success
+    assert not pending()
+    approve(2)
+    store.write("update study_drafts set native_reviewed=true")
+    assert pending()[0]["revision"] == 2
+    assert owner.post(route, json=payload).status_code == 422
+    assert len(pending()) == 1
+    assert owner.put(
+        API + "drafts/d", json=dict(value="चाबी है", revision=2)
+    ).is_success
+    assert not pending()
+    assert len(studio.library()) == payload["confirm_calls"]
+    lab.SarvamAI.assert_not_called()
+
+
+def test_prism_sdk_request_id_fallback(owner, monkeypatch):
+    import httpx
+    from sarvamai import SarvamAI
+
+    monkeypatch.setenv("STUDIO_LIVE_PRISM", "true")
+    requests = []
+
+    def reply(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            headers={"X-Request-ID": "prism-trace"},
+            json={
+                "model": "sarvam-prism",
+                "answers": {
+                    "cue": {
+                        "type": "choice",
+                        "choice": "neutral",
+                        "confidence": 0.2,
+                        "probabilities": {k: 0.2 for k in lab.EMOTIONS},
+                    }
+                },
+                "usage": {"input_tokens": 10, "output_tokens": 0},
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as http:
+        monkeypatch.setattr(
+            lab, "SarvamAI", lambda **kw: SarvamAI(httpx_client=http, **kw)
+        )
+        for _ in range(2):
+            result = owner.post(
+                API + "cue",
+                json=dict(language="en-IN", sentence="The key.", confirm_calls=1),
+            )
+            assert result.json()["prediction"] == "neutral"
+    assert len(requests) == 1
+    assert store.rows(
+        "select request_id from product_requests where product='PRISM'"
+    ) == [{"request_id": "prism-trace"}]

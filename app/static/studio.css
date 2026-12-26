@@ -232,3 +232,37 @@ th{position:sticky;top:0;background:#f5f3ee;color:#525167}
 #setup details[open] label{display:block;margin-block:16px}
 #soundTools{gap:6px}
 #soundTools button{font-size:13px}
+
+/* The owner chooses between saved audio and approved wording. */
+.libraryTabs{display:inline-flex;max-width:100%;background:#edeae3;border-radius:14px;padding:4px;gap:2px;margin-bottom:22px}
+.libraryTabs button{padding:10px 16px;color:var(--muted)}
+.libraryTabs button[aria-pressed=true]{background:var(--paper);color:var(--ink);box-shadow:0 1px 4px #20223b16}
+#pendingCount{background:#ffe3d2;color:#97350f;border-radius:15px;display:inline-block;min-width:22px;margin-left:4px;font-size:12px;padding:2px 6px}
+.pendingHead,.pendingCard{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.pendingHead{flex-wrap:wrap;gap:4px}
+.pendingFilters{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,24%);gap:12px;margin:14px 0 20px}
+.pendingCard{margin:12px 0;padding:20px 24px;border-radius:18px}
+.pendingCard>div:first-child{min-width:0}
+.pendingCard h3{overflow-wrap:anywhere;font-size:19px;margin:10px 0 2px;white-space:pre-wrap}
+.pendingCard p{margin:3px 0;overflow-wrap:anywhere}
+.pendingCard .savedSetup{color:var(--green);font-size:13px;font-weight:550;margin-top:10px}
+#draftPlan{border-top:1px solid var(--line);margin-top:12px;padding-top:8px}
+#savePlan{padding-left:0}
+.pendingCard .notice{font-size:13px;margin-top:9px}
+.pendingCard .tools{gap:10px}
+.pendingCard .verified{background:#e6f3ec;color:var(--green)}
+.pendingCard .waiting{background:#f6eee0;color:#81551e}
+.pendingCard.selectedDraft{border-color:#de8d67;box-shadow:0 0 0 2px #fbe2cf}
+.pendingActions{display:grid;min-width:150px;gap:4px}
+.pendingActions .primary{padding:12px 18px}
+#draftInfo{margin:14px 0;background:#f7f4ee;padding:10px 14px;border-radius:12px}
+#draftInfo p{color:var(--ink);font-weight:570}
+#draftInfo .tools{gap:12px}
+#sentence[readonly]{background:#f7f4ee}
+@media(max-width:640px){
+ .libraryTabs button{padding:10px;font-size:13px}
+ .pendingFilters{grid-template-columns:1fr;gap:8px}
+ .pendingCard{display:block;padding:18px}
+ .pendingActions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:14px}
+ .pendingActions .primary{flex:1}
+}

@@ -91,6 +91,7 @@ async function load(){
  $('#storage').textContent=data.remote?'Private Supabase · Local files stay on this device':'Local storage'
  configureLanguages()
  configureSounds()
+ creationQueue.sync(data.pending_creation||[])
  $('#sttLabel').hidden=!data.stt
  counts()
  preview()
@@ -104,9 +105,13 @@ async function start(session){
  try{await load()}catch(err){$('#loading').textContent='Unable to load recordings. Reload to retry.';throw err}
  $('#loading').hidden=$('#login').hidden=true
  $('#work').hidden=$('nav').hidden=$('#logout').hidden=false
+ if(location.hash==='#pending-creation')return creationQueue.open()
  if(/^#listening-[a-z]{2}$/.test(location.hash))return listeningDesk.openInvitation()
  if(/^#pilot-[a-z]{2}$/.test(location.hash)&&data.languages[location.hash.slice(-2)+'-IN'])return openPhonePilot()
- show(location.pathname.startsWith('/scene/')?'scenes':location.pathname==='/results'?'results':clips.length?'library':'new')
+ if(location.pathname.startsWith('/scene/'))return show('scenes')
+ if(location.pathname==='/results')return show('results')
+ if(!clips.length&&creationQueue.count)return creationQueue.open()
+ show(clips.length?'library':'new')
 }
 $('#login').onsubmit=async e=>{
  e.preventDefault()
@@ -131,7 +136,7 @@ function show(next){
   b.classList.toggle('selected',b.dataset.tab===next)
   b.setAttribute('aria-current',b.dataset.tab===next?'page':'false')
  }
- if(next==='library')render()
+ if(next==='library'){creationQueue.selectPane(false);render()}
  if(next==='queue')review()
  if(next==='results')findings()
  if(next==='scenes')loadScenes()
@@ -324,7 +329,7 @@ function render(keepPlaying=false){
   $('#sentence').value=c.sentence
   clearDraft();selectLanguage(c.language);$('#voicePlan').value='single';$('#voice').value=c.voice
   $('#placement').value=c.per_sentence?'sentence':'passage'
-  draftId=c.draft_id||null;$('#pair').value=c.pair_group||''
+  draftId=c.draft_id||null;draftRevision=c.draft_revision||null;$('#pair').value=c.pair_group||''
   const original=clips.filter(x=>x.experiment_id===selected)
   $('#takes').value=Math.max(...original.map(x=>x.take_no))
   document.querySelectorAll('#emotions input').forEach(i=>i.checked=original.some(x=>x.intended_emotion===i.value))
@@ -492,10 +497,15 @@ function preview(){
  $('#length').textContent=size+' / 500 incl. tags'
  $('#total').textContent=quantity(total,'take')
  $('#cost').textContent=quantity(single?1:2,'voice')+' × '+quantity(list.length,'emotion')+' × '+quantity(takes,'take')+'\n'+quantity(total,'synthesis call')+' · '+quantity(data.stt&&$('#stt').checked?total:0,'transcription call')
- $('#explain').textContent=data.tts?'Uses Sarvam credits. You’ll confirm the exact batch before generation.':'Generation is disabled. Check the live speech settings on the server.'
- $('#run').disabled=busy||!data.tts||!total||!voice||invalidPair||!!problem||!sentence
+ const blocked=creationQueue.blocker()
+ $('#explain').textContent=blocked||(!data.tts?'Generation is disabled. Check the live speech settings on the server.':
+  !voice?'A configured voice is required for this language.':invalidPair?'Choose two different voices.':
+  !total?'Select at least one emotion.':problem||'Uses Sarvam credits. You’ll confirm the exact batch before generation.')
+ const invalid=busy||!total||!voice||invalidPair||!!problem||!sentence
+ $('#savePlan').disabled=!!invalid
+ $('#run').disabled=!!invalid||!data.tts||!!blocked
  $('#all').textContent=list.length===5?'Clear all':'Select all'
- return {sentence,draft_id:draftId,pair_group:$('#pair').value,language,per_sentence,takes,live:true,confirm_calls:total,...(single?{voice,emotions:list}:{pairs})}
+ return {sentence,draft_id:creationQueue.selected?.id||draftId,draft_revision:creationQueue.selected?.revision||draftRevision,pair_group:$('#pair').value,language,per_sentence,takes,live:true,confirm_calls:total,...(single?{voice,emotions:list}:{pairs})}
 }
 $('#setup').oninput=preview
 function setBusy(value){
@@ -557,6 +567,7 @@ $('#setup').onsubmit=async e=>{
  try{
   const batch=await api(params.pairs?'comparisons':'experiments',params)
   clips.unshift(...batch.clips)
+  creationQueue.created(params)
   counts()
   await generate(batch.clips,stt)
  }finally{setBusy(false)}
