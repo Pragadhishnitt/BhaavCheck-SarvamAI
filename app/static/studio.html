@@ -146,12 +146,15 @@
 <div class="intro"><div><h1>Scene <em>studio</em></h1><p>Assign voices, compare takes and stitch the winning lines. Scene responses stay out of study results.</p></div></div>
 <details class="panel" id="scriptBox"><summary>New scene</summary>
 <div class="stack">
-<div class="fields"><label>Title<input id="sceneName" maxlength="100"></label><label>Language<select id="sceneLang"></select></label><label>Takes per line<select id="sceneTakes"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label></div>
-<textarea id="scriptText" maxlength="4000" rows="5" placeholder="One spoken line per row. Choose the style after editing."></textarea>
+<div class="fields"><label>Title<input id="sceneName" maxlength="100" required placeholder="Name your scene"></label><label>Language<select id="sceneLang"></select></label><label>Takes per line<select id="sceneTakes"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label></div>
+<textarea id="scriptText" maxlength="4000" rows="5" placeholder="One spoken line per row. Edit speakers, emotions and voices below."></textarea>
 <div id="soundTools" class="tools" aria-label="Insert sound at cursor"></div>
 <small>Use one or two sentences per line. Pick the opening style below. To switch back to normal, type a matching close between words, such as &lt;/sad&gt;. Reserve Lust for adult romance. Extra styles, sounds and mixed delivery require manual take selection.</small>
-<div class="tools"><button id="manual">Edit lines</button><button class="link" id="suggest">Suggest speakers &amp; emotions · 105B</button></div>
-<div id="scriptLines"></div><button id="sceneCreate" class="primary" disabled>Review &amp; generate</button>
+<div class="tools"><button id="manual" type="button">Edit lines</button><button type="button" class="link" id="suggest">Suggest speakers &amp; emotions · 105B</button></div>
+<p id="suggestStatus" class="draftNote" role="status"></p>
+<div id="scriptLines"></div>
+<p id="sceneStatus" class="draftNote" role="status">Enter a script to prepare your lines.</p>
+<button id="sceneCreate" type="button" aria-describedby="sceneStatus" class="primary" disabled>Review &amp; generate</button>
 </div></details>
 <div class="stack"><label>Saved scenes<select id="sceneList"></select></label></div>
 <div id="sceneLines"></div></section>

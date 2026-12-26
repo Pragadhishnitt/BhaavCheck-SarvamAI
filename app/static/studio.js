@@ -501,6 +501,7 @@ $('#setup').oninput=preview
 function setBusy(value){
  busy=value
  $('#setup').inert=value
+ sceneReadiness()
  $('#refresh').disabled=value
  $('#logout').disabled=value
  $('#progress').hidden=!value
