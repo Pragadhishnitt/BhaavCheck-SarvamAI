@@ -117,3 +117,10 @@ main:has(#finish:not([hidden])){text-align:center;overflow:hidden;padding-block:
 }
 @media(prefers-reduced-motion:reduce){#jumpAgain{display:none}}
 @media(max-height:700px){#celebration{max-width:270px}main:has(#finish:not([hidden])){padding-block:15px 20px}}
+
+.switchLanguage{margin-left:auto;font-size:14px;font-weight:600;letter-spacing:0;color:var(--ink);padding:12px 0;text-underline-offset:4px}
+body:has(#round:not([hidden])) .switchLanguage,body:has(#finish:not([hidden])) .switchLanguage{display:none}
+.finishActions{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}
+#anotherLanguage{display:inline-flex;align-items:center;gap:12px;border-radius:28px;padding:13px 20px;background:var(--ink);color:white;text-decoration:none;font-size:15px;font-weight:660;min-height:48px}
+#anotherLanguage:hover{background:#393956}
+#anotherLanguage:focus-visible{outline:3px solid var(--orange);outline-offset:3px}

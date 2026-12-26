@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 if __package__:
@@ -65,29 +65,100 @@ def health():
     return {"ready": True}
 
 
+# Stable public aliases for sharing. Only the existing release and session gates
+# authorize a round. Two-letter links and private pilot invitations remain valid.
+PUBLIC_CODES = {
+    "ta": "m7k4px", "en": "v7cs4r", "hi": "h8q5wn", "te": "b3z6vt", "ml": "p4r9gy",
+    "kn": "j6xs3f", "bn": "z2q7md", "mr": "n8vw2y", "gu": "k9fg4t",
+    "pa": "w3yx8c", "od": "d5sn6j",
+}
+CODE_LANGUAGE = {code: lang for lang, code in PUBLIC_CODES.items()}
+
+
 @app.get("/")
+def home():
+    return FileResponse(UI / "home.html")
+
+
+def public_languages():
+    # Recheck from the same manifest, approvals and eligible pool used at join.
+    # Discovery creates no listener, playback ticket or assignment.
+    result = []
+    for lang, (name, native) in b.LANGUAGES.items():
+        if os.getenv(lang.upper() + "_RELEASE") != "public":
+            continue
+        study, missing = b.configuration(lang)
+        if missing or not study or study.scene:
+            continue
+        try:
+            with b.transaction() as run:
+                available(run, ("", "", study))
+        except HTTPException as exc:
+            if exc.status_code != 403:
+                raise
+            continue
+        result.append((PUBLIC_CODES[lang], "or" if lang == "od" else lang, name, native, study.size))
+    return result
+
+
+@app.get("/languages")
+def language_picker(request: Request, after: str = ""):
+    if request.url.hostname != os.getenv("VOTER_HOST"):
+        raise HTTPException(403, CLOSED)
+    status = 200
+    try:
+        options = public_languages()
+        # A completed listener can look for a different round without resetting
+        # their existing session. This filter has no effect on authorization.
+        other = after in CODE_LANGUAGE
+        cards = "".join(
+            f'<a class="language" href="/vote?lang={code}">'
+            f'<span class="script" lang="{native_lang}">{native if name != native else "Aa"}</span>'
+            f'<span class="cardText"><b>{name}</b><small>{size} clips</small></span>'
+            '<span class="go" aria-hidden="true">→</span></a>'
+            for code, native_lang, name, native, size in options if code != after
+        )
+        message = (
+            'You’re all caught up. More languages will open after review. <a href="/">Back home</a>'
+            if other else "There are no open rounds right now. Please check back soon."
+        )
+    except Exception:
+        status = 503
+        cards = ""
+        message = "We couldn’t load the open rounds. Please try again."
+    if not cards:
+        cards = f'<p class="empty">{message} <a href="/languages">Refresh</a></p>'
+    template = (UI / "languages.html").read_text()
+    return Response(template.replace("<!-- rounds -->", cards), status, media_type="text/html")
+
+
 @app.get("/vote")
-def page(lang: str = "ta"):
+def page(lang: str = ""):
+    if not lang:
+        return RedirectResponse("/languages", status_code=302)
+    lang = CODE_LANGUAGE.get(lang, lang)
     if lang not in b.LANGUAGES:
         raise HTTPException(404, CLOSED)
     name, native = b.LANGUAGES[lang]
     native_lang = "or" if lang == "od" else lang
+    # Do not rewrite the first-language dropdown when localizing this round.
     html = (
         (UI / "index.html")
         .read_text()
-        .replace('lang="ta"', 'lang="' + native_lang + '"')
-        .replace("தமிழ்", native)
-    )
-    return Response(
-        html.replace("Tamil listening", name + " listening")
+        .replace("<body>", f'<body data-language="{lang}">')
+        .replace('<span lang="ta">தமிழ்</span>', f'<span lang="{native_lang}">{native if name != native else "Aa"}</span>')
+        .replace('Tamil · <span lang="en">English</span>', '<span lang="en">English</span>')
+        .replace("Tamil listening", name + " listening")
         .replace("your Tamil", "your " + name)
-        .replace("Tamil ·", name + " ·"),
-        media_type="text/html",
+        .replace(">Tamil · <span", ">" + name + " · <span")
     )
+    html = html.replace('id="anotherLanguage" href="/languages"', f'id="anotherLanguage" href="/languages?after={PUBLIC_CODES[lang]}"')
+    return Response(html, media_type="text/html")
 
 
 @app.get("/listen/{asset}")
-def asset(asset: Literal["vote.js", "vote.css", "icon.svg", "languages.js"]):
+def asset(asset: Literal["vote.js", "vote.css", "icon.svg", "languages.js",
+                         "home.css", "home.js", "listener.svg"]):
     return FileResponse(UI / asset)
 
 
@@ -97,6 +168,7 @@ def cookie_name(cohort):
 
 
 def context(request: Request, lang: str = "ta"):
+    lang = CODE_LANGUAGE.get(lang, lang)
     study, missing = b.configuration(lang)
     if missing or request.url.hostname != os.environ["VOTER_HOST"]:
         raise HTTPException(403, CLOSED)
@@ -134,6 +206,8 @@ def candidates(run, study, sid, cohort):
         left join study_drafts draft on draft.id=d.draft_id
         where (d.draft_id is null or (draft.revision=d.revision and draft.english_reviewed and draft.native_reviewed))
         and c.id in ({marks}) and e.language=? and e.source='studio'
+        and c.intended_emotion in ('happy','sad','angry','fear','neutral')
+        and (d.scene_id is null or (replace(e.sentence,'[','')=e.sentence and replace(e.sentence,'<','')=e.sentence))
         and coalesce(d.scene_id,'')=?
         and ((?='ta' and r.reviewed) or exists (
           select 1 from review_items ri where ri.kind='clip' and ri.target=c.id

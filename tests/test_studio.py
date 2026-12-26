@@ -327,7 +327,7 @@ def test_language_desk(owner, monkeypatch):
         request_id="provider",
     )
     languages = owner.get(API + "library").json()["languages"]
-    assert len(languages) == 10
+    assert len(languages) == 11 and "en-IN" in languages
     for lang, word in zip(
         ["ta", "hi", "te", "ml", "kn", "mr", "bn", "od", "pa", "gu"],
         [
@@ -357,7 +357,7 @@ def test_language_desk(owner, monkeypatch):
         ).json()["id"]
         route = API + "sources/" + key
         targets = dict(
-            languages=[x for x in languages if x != source],
+            languages=[x for x in languages if x not in (source, "en-IN")],
             confirm_calls=total - int(tamil),
             revision=1,
         )

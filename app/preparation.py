@@ -171,7 +171,7 @@ class Targets(BaseModel):
 def plan(group, langs):
     require(
         len(set(langs)) == len(langs)
-        and all(x in lab.LANGUAGES and x != group["language"] for x in langs)
+        and all(x in lab.LANGUAGES and x not in (group["language"], "en-IN") for x in langs)
     )
     existing = {
         r["language"]: r

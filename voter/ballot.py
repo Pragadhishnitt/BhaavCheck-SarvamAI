@@ -28,6 +28,7 @@ RoundSize = Literal[12, 15]
 CHECK_COUNT = 2
 LANGUAGES = {
     "ta": ("Tamil", "தமிழ்"),
+    "en": ("English", "English"),
     "hi": ("Hindi", "हिन्दी"),
     "te": ("Telugu", "తెలుగు"),
     "ml": ("Malayalam", "മലയാളം"),
@@ -74,10 +75,16 @@ def normalize_answer(value: str, kind: AnswerKind) -> str:
     return f"{hour:02}:{minute}"
 
 
+def fleurs_locale(language: str) -> str:
+    if language == "en":
+        return "en_us"
+    return ("or" if language == "od" else language) + "_in"
+
+
 class FleursSource(BaseModel, extra="forbid"):
     """Private provenance for a converted recording from the FLEURS dev split."""
 
-    locale: str = Field(pattern=r"^[a-z]{2}_in$")
+    locale: str = Field(pattern=r"^(?:[a-z]{2}_in|en_us)$")
     file: str = Field(pattern=r"^[0-9]{1,24}\.wav$")
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
 
@@ -110,7 +117,7 @@ class Study(BaseModel, extra="forbid"):
 
     @model_validator(mode="after")
     def distinct_material(self):
-        locale = ("or" if self.language == "od" else self.language) + "_in"
+        locale = fleurs_locale(self.language)
         if any(item.fleurs and item.fleurs.locale != locale for item in self.checks):
             raise ValueError("Recording does not match this language.")
         ids = self.clips + [item.recording for item in self.checks]

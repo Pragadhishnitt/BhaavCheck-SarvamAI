@@ -15,6 +15,7 @@ router = APIRouter()
 LABELS = (*lab.EMOTIONS, "unsure")
 NATIVE = dict(
     ta="tamil தமிழ்",
+    en="english",
     hi="hindi हिन्दी हिंदी",
     te="telugu తెలుగు",
     ml="malayalam മലയാളം",

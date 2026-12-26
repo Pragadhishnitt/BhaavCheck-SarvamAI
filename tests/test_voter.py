@@ -895,7 +895,7 @@ def test_credit_exposes_no_source_identifiers(study, monkeypatch):
     assert all(
         term not in json.dumps(state) for term in [".wav", "sha256", "ta_in", "review"]
     )
-    assert "creativecommons.org/licenses/by/4.0/" in c.get("/vote").text
+    assert "creativecommons.org/licenses/by/4.0/" in c.get("/vote?lang=ta").text
 
 
 def test_temporary_language_link(study, monkeypatch, tmp_path):
@@ -1046,3 +1046,76 @@ def test_english_check_question_preserves_original_bank(study, monkeypatch):
     assert b.english_question("At home · how many?") == "At home · how many?"
     assert b.english_question("எத்தனை? · How many?") == "How many?"
     assert json.loads(os.environ["TA_STUDY"]) == config
+
+
+def test_shared_entry_only_lists_live_public_studies(study, monkeypatch):
+    c = browser()
+    assert set(v.PUBLIC_CODES) == set(b.LANGUAGES)
+    assert len(set(v.PUBLIC_CODES.values())) == len(b.LANGUAGES)
+    code = v.PUBLIC_CODES["ta"]
+    alias = f"/vote?lang={code}"
+    home = c.get("/")
+    assert home.is_success and 'href="/languages"' in home.text
+    assert "turnstile" not in home.text.lower()
+    for asset in ("home.css", "home.js", "listener.svg"):
+        assert c.get("/listen/" + asset).status_code == 200
+    assert c.get("/listen/index.html").status_code == 422
+    assert c.get("/vote").url.path == "/languages"
+    picker = c.get("/languages")
+    assert picker.is_success and "no-store" in picker.headers["cache-control"]
+    assert alias in picker.text and picker.text.count('class="language"') == 1
+    assert "தமிழ்" in picker.text and "Tamil" in picker.text and "12 clips" in picker.text
+    assert all(s not in picker.text for s in ("private sentence", "private voice", "secret wording", "Question 1", "happy", "pilot", "request_id"))
+    assert not c.cookies
+    with b.transaction() as run:
+        assert run("select count(*) n from listeners").fetchone()["n"] == 0
+    assert c.get(alias).text == c.get("/vote?lang=ta").text
+    assert c.get("/vote?lang=invalid").status_code == 404
+    assert c.get("/api/state?lang=invalid").status_code == 403
+    assert c.get("/api/state?lang=" + v.PUBLIC_CODES["kn"]).status_code == 403
+    for name, new in [
+        ("TA_RELEASE", "pilot"), ("TA_RELEASE", "closed"),
+        ("TA_SHARING_APPROVED", "no"), ("TA_PHONE_VERIFIED", "no"),
+        ("TA_STUDY", "malformed")
+    ]:
+        with monkeypatch.context() as m:
+            m.setenv(name, new)
+            m.setenv("TA_PILOT_KEY", "p" * 32)
+            assert alias not in c.get("/languages").text
+            assert c.get("/api/state?lang=" + code).status_code == 403
+    with b.transaction() as run:
+        run("update clip_reviews set reviewed=?", False)
+    assert alias not in c.get("/languages").text
+    assert c.get("/api/state?lang=" + code).status_code == 403
+
+
+def test_public_code_and_legacy_link_resume_one_session(study):
+    c = browser()
+    state = passed(c, study)
+    query = "?lang=" + v.PUBLIC_CODES["ta"]
+    assert c.get("/api/state" + query).json()["step"] == state["step"]
+    assert c.get(state["audio"] + query).status_code == 200
+    study[0] += 2
+    vote = dict(step=state["step"], emotion="unsure")
+    next_item = c.post("/api/vote" + query, json=vote).json()
+    assert next_item["number"] == 2
+    assert c.get("/api/state?lang=ta").json()["step"] == next_item["step"]
+    assert c.post("/api/vote?lang=ta", json=vote).status_code == 409
+    with b.transaction() as run:
+        assert run("select count(*) n from votes").fetchone()["n"] == 1
+        assert run("select count(*) n from listeners").fetchone()["n"] == 1
+
+
+def test_language_label_is_independent_of_first_language(study):
+    for lang, (name, native) in b.LANGUAGES.items():
+        page = browser().get("/vote?lang=" + v.PUBLIC_CODES[lang])
+        assert page.is_success and f'data-language="{lang}"' in page.text
+        assert f"{name} listening test" in page.text and native in page.text
+        assert '<option value="Tamil">Tamil · தமிழ்</option>' in page.text
+
+
+def test_unavailable_picker_stays_private(study, monkeypatch):
+    monkeypatch.setattr(v.b, "configuration", Mock(side_effect=RuntimeError("secret")))
+    r = browser().get("/languages")
+    assert r.status_code == 503 and "Refresh" in r.text
+    assert "secret" not in r.text and "/vote?lang=" not in r.text

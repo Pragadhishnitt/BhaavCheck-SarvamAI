@@ -2,18 +2,19 @@
 const $ = selector => document.querySelector(selector);
 const join = $('#join'), round = $('#round'), notice = $('#notice');
 const player = $('audio'), play = $('#play'), next = $('#next');
-const lang = new URLSearchParams(location.search).get('lang') ?? 'ta';
+const entry = new URLSearchParams(location.search).get('lang') ?? 'ta';
+const lang = document.body.dataset.language || entry;
 const key = new URLSearchParams(location.hash.slice(1)).get('pilot');
 if (key) {
-  sessionStorage.setItem('pilot', key);
+  sessionStorage.setItem('pilot:'+lang, key);
   history.replaceState(null, '', location.pathname + location.search);
 }
 let state, challenge, token, audioURL, busy = false, peaks = [];
 
 async function request(path, body) {
-  const headers = {'X-Pilot': sessionStorage.getItem('pilot') || ''};
+  const headers = {'X-Pilot': sessionStorage.getItem('pilot:'+lang) || ''};
   if (body) headers['Content-Type'] = 'application/json';
-  const response = await fetch(path + '?lang=' + encodeURIComponent(lang), {
+  const response = await fetch(path + '?lang=' + encodeURIComponent(entry), {
     headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body),
     signal: AbortSignal.timeout?.(25000)
   });
@@ -138,7 +139,7 @@ $('#jumpAgain').onclick = $('#celebration').onclick = celebrate;
 
 function finish() {
   const thanks = {
-    ta:'நன்றி!',hi:'धन्यवाद!',ml:'നന്ദി!',te:'ధన్యవాదాలు!',kn:'ಧನ್ಯವಾದಗಳು!',
+    ta:'நன்றி!',en:'Much appreciated!',hi:'धन्यवाद!',ml:'നന്ദി!',te:'ధన్యవాదాలు!',kn:'ಧನ್ಯವಾದಗಳು!',
     bn:'ধন্যবাদ!',mr:'धन्यवाद!',gu:'આભાર!',pa:'ਧੰਨਵਾਦ!',od:'ଧନ୍ୟବାଦ!'
   };
   $('#nativeThanks').lang = lang === 'od' ? 'or' : lang;

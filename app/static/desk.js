@@ -4,7 +4,7 @@ function languageOptions(el,all=false){
  const prev=el.value
  el.replaceChildren()
  if(all)el.add(new Option('All languages','all'))
- for(const [key,v] of Object.entries(data.languages))el.add(new Option(v.name+' · '+v.native,all?key.slice(0,2):key))
+ for(const [key,v] of Object.entries(data.languages))el.add(new Option(v.name===v.native?v.name:v.name+' · '+v.native,all?key.slice(0,2):key))
  if(prev)el.value=prev
 }
 function selectLanguage(lang){
@@ -80,7 +80,7 @@ function displayGroup(){
  $('#confirmRef').textContent=group.confirmed?'Reference approved · save edits':'Approve reference'
  $('#targets').replaceChildren()
  for(const [lang,item] of Object.entries(data.languages)){
-  if(lang===group.language)continue
+  if(lang===group.language||lang==='en-IN')continue
   const el=choice(lang,false);el.lastChild.textContent=item.name
   $('#targets').append(el)
  }
@@ -430,7 +430,7 @@ function parseSheet(data,size){
   const wav=draft&&recording!==null?draftWav(recording,data.language,i):null
   const fleurs=item.fleurs
   if(fleurs!==undefined&&(!wav||oldDraft||item.kind!=='number'||
-    fleurs.locale!==(data.language==='od'?'or':data.language)+'_in'||
+    fleurs.locale!==(data.language==='en'?'en_us':(data.language==='od'?'or':data.language)+'_in')||
     !/^\d{1,24}\.wav$/.test(fleurs.file)||!/^[a-f0-9]{64}$/.test(fleurs.sha256)))throw Error()
   return {line,question,wav,fleurs,...readKey(item,draft,legacy)}
  })

@@ -17,6 +17,7 @@ from voter.ballot import (
     ListeningCheck,
     Question,
     english_question,
+    fleurs_locale,
     normalize_answer,
 )
 
@@ -39,7 +40,7 @@ def stage(path: Path):
         and data.get("format") == "bhaavcheck-audio-draft-v2"
     )
     require(4 <= len(data["checks"]) <= 8)
-    locale = ("or" if lang == "od" else lang) + "_in"
+    locale = fleurs_locale(lang)
     prompts, keys, files = [], [], []
     for item in data["checks"]:
         q = Question.model_validate(
