@@ -1180,3 +1180,78 @@ def test_english_fleurs_source_is_distinct():
     b.Study(language="en", clips=ROUNDS, checks=checks, human_reviewed=True)
     with pytest.raises(ValueError):
         b.Study(language="hi", clips=ROUNDS, checks=checks, human_reviewed=True)
+
+
+@pytest.mark.parametrize("study", [[f"{i:032x}" for i in range(16)]], indirect=True)
+def test_hindi_owner_release_and_private_phone_test(study, monkeypatch, request):
+    from hashlib import sha256
+
+    ids = request.node.callspec.params["study"]
+    pool = b.Study(
+        clips=ids, checks=CHECKS, human_reviewed=True, language="hi", per_listener=15
+    )
+    with b.transaction() as run:
+        run("update experiments set language='hi-IN'")
+        run("""insert into experiment_details(experiment_id,sentence_count,settings)
+            select id,1,'{}' from experiments""")
+        run("insert into study_releases values('hi',?,'now')", pool.model_dump_json())
+    monkeypatch.setenv("HI_RELEASE", "public")
+    monkeypatch.setenv("HI_SHARING_APPROVED", "yes")
+    monkeypatch.delenv("HI_PHONE_VERIFIED", raising=False)
+    monkeypatch.delenv("HI_STUDY", raising=False)
+    original = pool.model_dump_json()
+    code = v.PUBLIC_CODES["hi"]
+    client = browser()
+    state_url = "/api/state?lang=" + code
+    monkeypatch.setenv("HI_OWNER_ROUND", "0" * 64)
+    assert client.get(state_url).status_code == 403
+    monkeypatch.setenv("HI_OWNER_ROUND", sha256(original.encode()).hexdigest())
+    assert b.owner_round(pool)
+    assert not b.owner_round(pool.model_copy(update={"language": "te"}))
+    assert not b.owner_round(pool.model_copy(update={"per_listener": 12}))
+    assert not b.owner_round(pool.model_copy(update={"clips": ids[1:]}))
+    assert not b.owner_round(pool.model_copy(update={"scene": CHECK}))
+    assert code in client.get("/languages").text
+    assert client.get(state_url).json()["total"] == 15
+    monkeypatch.setenv("HI_SHARING_APPROVED", "no")
+    assert client.get(state_url).status_code == 403
+    monkeypatch.setenv("HI_SHARING_APPROVED", "yes")
+    key = "x" * 36
+    monkeypatch.setenv("HI_PILOT_KEY", key)
+    client.headers["x-pilot"] = "invalid"
+    assert client.get(state_url).status_code == 403
+
+    # Exercise both flows in the same browser with separate cookies and attribution.
+    for mode, invitation in [("pilot", key), ("public", "")]:
+        client.headers["x-pilot"] = invitation
+        assert client.get(state_url).json()["stage"] == "join"
+        state = client.post("/api/join?lang=hi", json=dict(PROFILE, token=mode)).json()
+        for _ in range(2):
+            assert client.get(state["audio"] + "?lang=hi").is_success
+            study[0] += 3
+            state = client.post(
+                "/api/check?lang=hi",
+                json={"step": state["step"], "response": check_answer(state)},
+            ).json()
+        for i in range(15):
+            assert state["stage"] == "vote" and state["number"] == i + 1
+            assert client.get(state["audio"] + "?lang=hi").is_success
+            study[0] += 3
+            state = client.post(
+                "/api/vote?lang=hi", json={"step": state["step"], "emotion": "unsure"}
+            ).json()
+        assert state["stage"] == "done"
+    with b.transaction() as run:
+        for mode in ["pilot", "public"]:
+            assert run(
+                """select count(distinct clip_id) as n from votes v join listeners l
+                on l.id=v.listener_id where l.cohort=?""", v.round_key(mode, pool)
+            ).fetchone()["n"] == 15
+        run("update clip_reviews set reviewed=false where clip_id=?", ids[0])
+        run("insert into review_invites values('r','hi-IN',0,false,'now')")
+        run(
+            "insert into review_items values('r','clip',?,1,'revise','check',1)",
+            ids[1],
+        )
+        assert len(v.candidates(run, pool, "", "")) == 14
+    assert browser().get(state_url).status_code == 403

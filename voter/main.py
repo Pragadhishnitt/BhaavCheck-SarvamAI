@@ -193,11 +193,13 @@ def context(request: Request, lang: str = "ta"):
     if missing or request.url.hostname != os.environ["VOTER_HOST"]:
         raise HTTPException(403, CLOSED)
     release = os.environ[f"{lang.upper()}_RELEASE"]
-    if release == "pilot" and not secrets.compare_digest(
-        request.headers.get("x-pilot", "").encode(),
-        os.environ[f"{lang.upper()}_PILOT_KEY"].encode(),
-    ):
-        raise HTTPException(403, CLOSED)
+    invitation = request.headers.get("x-pilot", "")
+    # Studio phone tests on the live Hindi site must never enter public results.
+    if release == "pilot" or (invitation and b.owner_round(study)):
+        key = os.getenv(f"{lang.upper()}_PILOT_KEY", "")
+        if len(key) < 24 or not secrets.compare_digest(invitation.encode(), key.encode()):
+            raise HTTPException(403, CLOSED)
+        release = "pilot"
     cohort = round_key(release, study)
     cookie = cookie_name(cohort)
     sid = b.unpack(request.cookies.get(cookie), cookie, 86400)
@@ -225,7 +227,11 @@ def candidates(run, study, sid, cohort):
         and c.intended_emotion in ('happy','sad','angry','fear','neutral')
         and (d.scene_id is null or (replace(e.sentence,'[','')=e.sentence and replace(e.sentence,'<','')=e.sentence))
         and coalesce(d.scene_id,'')=?
-        and ((?='ta' and r.reviewed) or exists (
+        and ((?='ta' and r.reviewed) or (
+          ? and r.reviewed and d.experiment_id is not null and d.draft_id is null
+          and not exists (select 1 from review_items withheld where withheld.kind='clip'
+            and withheld.target=c.id and withheld.decision='revise')
+        ) or exists (
           select 1 from review_items ri where ri.kind='clip' and ri.target=c.id
           and ri.decision='approved' and ri.decided_at=(
             select max(latest.decided_at) from review_items latest
@@ -239,6 +245,7 @@ def candidates(run, study, sid, cohort):
         study.language + "-IN",
         study.scene or "",
         study.language,
+        b.owner_round(study),
         sid,
     ).fetchall()
 

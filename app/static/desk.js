@@ -200,6 +200,7 @@ function releasePool(){
  const scenes=new Set(clips.filter(x=>x.scene_id&&x.language===lang).map(x=>x.scene_id))
  $('#releasePool').replaceChildren(new Option('Study',''),...[...scenes].map(x=>new Option('Scene · '+x.slice(0,8),x)))
  const saved=desk.releases.find(x=>x.language===lang.slice(0,2))
+ $('#roundSize').disabled=$('#releasePool').disabled=!!saved?.owner_clips
  $('#showPilot').hidden=!saved?.check_count||!desk.pilots?.includes(saved.language)
  const metrics=desk.pilot_counts?.find(x=>x.language===lang.slice(0,2))
  $('#pilotMetrics').hidden=!metrics
@@ -213,9 +214,10 @@ function releasePool(){
  listeningDesk.choiceForPilot()
  if(draft&&scenes.has(draft.pool))$('#releasePool').value=draft.pool
  $('#savedRelease').textContent=!saved?'No round saved yet.':saved.invalid?'Previous selection needs review.':
+  saved.owner_clips?'Owner-reviewed round · '+saved.round_size+' per listener from '+saved.pool_size+' clips. Phone tests stay separate from public votes.':
   'Last saved · '+saved.round_size+' per listener from '+saved.pool_size+' clips · '+new Date(saved.updated_at).toLocaleString()
  releaseItems()
- if(draft&&draft.pool===$('#releasePool').value){
+ if(!saved?.owner_clips&&draft&&draft.pool===$('#releasePool').value){
   for(const box of $('#releaseItems').querySelectorAll('input'))box.checked=draft.selected.has(box.value)
   $('#releaseItems').onchange()
  }
@@ -280,12 +282,24 @@ function describeRound(count){
  $('#roundSummary').textContent=needed>0
   ?'Select '+quantity(needed,'more clip')+' to prepare this round.'
   :'Each listener hears two short checks, then '+quantity(size,'clip')+' from '+count+' selected.'
- $('#release').disabled=checkRecorder.busy||needed>0||count>100
+ const live=desk.releases.find(r=>r.language===$('#releaseLang').value.slice(0,2))?.owner_clips
+ $('#release').disabled=checkRecorder.busy||needed>0||count>100||!!live
+ if(live)$('#roundSummary').textContent='The published selection is locked. Use Test on phone for a separate test session.'
  if(count>100)$('#roundSummary').textContent='Choose up to 100 recordings.'
 }
 $('#roundSize').onchange=()=>describeRound(checked($('#releaseItems')).length)
 function releaseItems(){
  const lang=$('#releaseLang').value
+ const live=desk.releases.find(r=>r.language===lang.slice(0,2))?.owner_clips
+ if(live){
+  const list=$('#releaseItems')
+  checklist(list,clips.filter(c=>live.includes(c.id)),describeRound)
+  for(const input of list.querySelectorAll('input'))input.checked=true
+  list.onchange()
+  for(const button of list.querySelectorAll('button'))button.hidden=true
+  for(const input of list.querySelectorAll('input'))input.disabled=true
+  return
+ }
  checklist($('#releaseItems'),clips.filter(c=>c.language===lang&&c.active&&!local(c)&&c.status==='ready'&&c.duration<=30&&emotions.includes(c.intended_emotion)&&!/[<\[]/.test(c.sentence)&&(c.scene_id||'')===$('#releasePool').value&&
  (!c.draft_id||desk.drafts.some(d=>d.id===c.draft_id&&d.revision===c.draft_revision&&d.english_reviewed&&d.native_reviewed))&&
  ((lang==='ta-IN'&&c.reviewed)||desk.items.find(x=>x.target===c.id&&x.decision)?.decision==='approved')),describeRound)

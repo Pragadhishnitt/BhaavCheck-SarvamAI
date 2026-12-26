@@ -1,90 +1,112 @@
-# BhaavCheck
+<p align="center">
+  <a href="https://bhaavcheck-voting.vercel.app/"><img src="voter/listener/listener.svg" width="190" alt="Open the BhaavCheck listening game"></a>
+</p>
 
-**Can listeners hear the emotion requested from Sarvam's latest TTS model?** BhaavCheck compares repeated performances of the same line. The Tamil study is first. Each language opens independently after review and a phone pilot.
+<h1 align="center">BhaavCheck</h1>
+<p align="center"><strong>Can you hear the feeling in an AI voice?</strong><br>
+Same words, same voice, different performances. Which emotion comes through?</p>
 
-[Open the Tamil listening page](https://bhaavcheck-voting.vercel.app/vote?lang=ta) · A closed page means the round is unavailable.
+<p align="center">
+  <a href="https://bhaavcheck-voting.vercel.app/languages"><strong>🎧 Start listening</strong></a> &nbsp; · &nbsp;
+  <a href="https://bhaavcheck-voting.vercel.app/vote?lang=ta">Tamil round</a> &nbsp; · &nbsp;
+  <a href="#local-setup">Local setup</a> &nbsp; · &nbsp;
+  <a href="docs/studio.md">Studio guide</a>
+</p>
 
-## How the study works
+---
 
-1. A fluent reviewer checks the wording and pronunciation. Weak emotion is valuable evidence and can be noted separately.
-2. The listener enters a number or time for each of two randomly selected human recordings, then hears 12 or 15 distinct AI recordings, as chosen by the study owner. Shorter scene rounds use the available takes. Listeners can replay, select an emotion or choose “Can’t tell”, and flag a robotic sound or a wrong word.
-3. Recognition is the share of eligible votes matching the requested emotion. Uncertain responses stay in the denominator. The report includes counts, confusion patterns, differences between takes and examples for follow-up.
-4. The scene editor uses separate votes to select performances. It joins compatible recordings with a 300 ms pause between lines.
+BhaavCheck tests how well Sarvam’s text-to-speech model conveys emotion. Listeners hear a recording without seeing the requested emotion. Their votes show which feelings come through consistently and which ones get mistaken for each other.
 
-Only completed, cleared public study rounds count. Owner reviews, private pilots and scenes are separate. First language and professional experience are self-reported and can overlap. Listeners are self-selected, and neither identity nor attention can be guaranteed. Groups with fewer than ten votes are too small for conclusions. Compare matched text and voices before attributing differences to language or passage length.
+## Try a round
 
-## Explore the studio
+1. **[Choose a language](https://bhaavcheck-voting.vercel.app/languages)** you understand well. Headphones help. You won’t need an account or a microphone.
+2. **Listen to two human recordings.** Enter the number or time you hear in each one.
+3. **Vote by ear.** Play each AI take to the end, replay if needed, then choose an emotion or **Can’t tell**. You can also flag a robotic sound or a wrong word.
 
-The Library groups recordings by experiment. Review tracks quality issues. Create supports direct native text. Languages manages translation, English back-translation and fluent review. Results shows study findings. Scenes supports manual editing and optional speaker suggestions. External model operations require individual cost confirmation.
+Tamil is the first study. Each language opens after fluent review and a phone pilot. If a round is closed, check the language list for other available rounds.
 
-### Record language checks
+## What the votes tell us
 
-In the local owner Studio, open **Languages → Prepare pilot** and select the language. Load a private question sheet or enter the lines and questions manually. Include a whole number or clock time as the private answer. Use **Record**, **Stop** and playback on each card. Retake a line as needed. The browser creates a mono PCM WAV and stops at 30 seconds. Existing WAV uploads still work. Voters and invited reviewers never need microphone access.
+| Mode | What listeners hear | How votes are used |
+| --- | --- | --- |
+| **Study** | Neutral lines performed with different emotions | Measure recognition and compare repeated takes |
+| **Scene** | Dialogue from a short script | Choose performances to join into a scene |
 
-Before a pool is ready, **Download private draft** saves the questions, answer key and recordings together on your device. Keep this file private and outside the repository. Restore it through the same file picker. To check a returned recording set, select the owner sheet and speaker draft together. Matching answers still need a fluent audio review. **Save private selection** sends the reviewed set to private storage and leaves release settings unchanged.
+If 7 of 10 eligible votes match the requested emotion, recognition is **70%**, even if the other three listeners chose **Can’t tell**. Only completed, cleared public study rounds count. [See how to interpret the results](docs/studio.md#read-the-results).
 
-### Licensed listening checks
+## Local setup
 
-The project supports [Google FLEURS](https://huggingface.co/datasets/google/fleurs) human speech under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Conneau et al.](https://arxiv.org/abs/2205.12446) describe the collection. Selected files are converted to mono PCM WAV and level adjusted. Each licensed check needs a fluent review matched to the recording, question and answer. The listener sees the credit on the check. The study excludes these clips from emotion recognition scores.
+Run the private owner Studio with **Python 3.11+**. The default local setup needs no API key, database, or frontend build.
 
-## Run locally
+### 1. Get the project
 
-Use Python 3.11+ from the project root. On a fresh checkout, copy the example without overwriting existing credentials.
+```sh
+git clone https://github.com/Pragadhishnitt/BhaavCheck-SarvamAI.git
+cd BhaavCheck-SarvamAI
+```
+
+### 2. Install dependencies
+
+On macOS or Linux, run these commands from the repository root.
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 test -f .env || cp .env.example .env
-python -m pytest -q
+```
+
+<details>
+<summary>Windows PowerShell commands</summary>
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+</details>
+
+### 3. Configure sign-in
+
+Open `.env` and set **`ADMIN_PASSWORD`** to a private password. Generate a separate random value for **`SESSION_SECRET`** and paste the output after the equals sign.
+
+```sh
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Keep `STUDIO_BACKEND=local`, `MOCK_SARVAM=true` and the live switches off. Restart the server after editing `.env`.
+
+### 4. Start the Studio
+
+```sh
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
-Open [the studio](http://127.0.0.1:8765/admin). The [original blind player](http://127.0.0.1:8765/lab) plays the current local command-line batch and never fetches hosted audio.
+Open **[Studio → Sign in](http://127.0.0.1:8765/admin)** with your admin password. An empty Library is expected on a fresh install. The [health check](http://127.0.0.1:8765/health) should return `{"ready":true}`.
 
-## Live credit checkpoint
+> [!WARNING]
+> Keep the Studio on `127.0.0.1`. The local lab can reveal experiment details without signing in. Only the [voter and review services](vercel.json) belong in the hosted deployment.
 
-Put one native-reviewed, emotionally neutral Tamil sentence in `sentence.txt` without tags. Set `SARVAM_API_KEY` and `MOCK_SARVAM=false` in `.env`. The default voice is `gokul_ta_narration`. In a second terminal, from the same directory, run once:
+### 5. Try the player without spending credits
 
-```sh
-.venv/bin/python scripts/generate_takes.py --live --first-only
-```
-
-This starts a new batch with one Happy request, even if another batch exists. Listen to the preview and check credit usage. Only after confirming the spend, finish the latest live batch:
+In a second terminal, activate the same virtual environment from the project root and run the mock generator.
 
 ```sh
-.venv/bin/python scripts/generate_takes.py --live --resume
+python scripts/generate_takes.py --mock
 ```
 
-Resume skips successful takes. Transient errors may cause up to three requests per remaining take. Check the provider dashboard before retrying any failed generation. Use one generator at a time. For another experiment use the same `--emotion` argument on both commands (happy, sad, angry, fear or neutral).
+Open the **[blind player](http://127.0.0.1:8765/lab)**. You should see **Mock audio** and three placeholder clips. The player follows the latest CLI batch. Mock clips stay out of the Studio Library.
 
-## Privacy and limits
+## Explore the project
 
-Keep the server on loopback. The local reveal API is unauthenticated. Never deploy it as a public voting API. The local `experiments/` directory contains private WAVs, text and request metadata. Confirm beta sharing rules before distributing audio.
+| If you want to… | Start here |
+| --- | --- |
+| Review takes, prepare a language or build a scene | [Studio guide](docs/studio.md) |
+| Generate real speech or configure private storage | [Live generation](docs/studio.md#generate-real-speech) · [Supabase setup](docs/studio.md#use-supabase-storage) |
+| Work on the listening experience | [Public voter](voter/) · [Private review service](review/) |
+| Change the owner tools | [Studio API](app/admin.py) · [Interface](app/static/) · [Database migrations](migrations/) |
+| Understand the original design and roadmap | [Build specification](BhaavCheck_BUILD_SPEC.md) |
 
-Milestone 1 collects no votes. A single owner's impressions cannot establish recognition rates. Later study limitations include small samples, self-selection and unverified listener identity.
-
-## Experiment Studio · Milestone 2
-
-Set a private `ADMIN_PASSWORD` and random `SESSION_SECRET` in .env. Use one server process bound to loopback. Sign in at / or /admin. The Library shows real recordings only, including the latest local CLI speech batch. Its audio and review notes stay on the computer. Supabase batches remain private.
-
-### Manual walkthrough
-
-1. Choose an experiment, then an emotion. Press **Play all** to compare performances. Use the waveform to seek. Search by sentence or voice and filter by review status.
-2. Open **Review** for the next active, unreviewed take. Listen, add optional flags and notes, then **Save & next**. Reopen reviewed takes in the Library. Deactivating a take removes it from Review. Reactivate it from the Inactive filter.
-3. To create a paid batch, set `MOCK_SARVAM=false`, `STUDIO_LIVE_TTS=true`, `SARVAM_API_KEY` and the private `TTS_MODEL` value in .env. Restart after changes. Transcription is separate and off by default. Optional `STUDIO_EXTRA_VOICES` adds comma-separated Tamil speaker IDs.
-4. Click **Create** or **Reuse settings**. Enter a Tamil sentence, select emotions and take count. Inspect the credit confirmation. Cancel to test without spending. Confirming sends real requests and saves the recordings in the configured library. Keep the tab open. If interrupted, refresh the library and check credits before generating queued or failed takes.
-5. Run `.venv/bin/python -m pytest -q` to test in isolation. Tests use temporary files and simulated provider responses. They do not seed the studio or call paid APIs.
-
-For an isolated microphone test, run `node tests/recorder.cjs` with Playwright and Chromium installed. Optionally set `CHROME_PATH` to a local Chrome executable. The test uses a simulated microphone on a disposable loopback server and never accesses the working library.
-
-### Optional hosted setup
-
-Local storage uses ignored files under `experiments/studio/`. The hosted backend uses a **separate** library. No automatic data migration occurs.
-
-1. Use a dedicated Supabase project. Set `DATABASE_URL` to its PostgreSQL connection URI with schema privileges, `SUPABASE_URL` to the project root, and `SUPABASE_SERVICE_KEY` to the server-side credential. Keep these out of Git. The service key alone cannot run SQL.
-2. Set `STUDIO_BACKEND=supabase` and leave both live switches false. Run `.venv/bin/python -m app.store` once to apply the repeatable schema and provision/check the private bucket. Restart the server. The schema uses row-level security without public policies. Use a database role with server-side table access.
-3. Verify that the hosted library opens. No data is seeded. Only the server uses the signed audio links, which expire after 60 seconds. Local live import is disabled on this backend.
-4. Set `STUDIO_BACKEND=local` and restart to return to the local library. For future HTTPS use set `COOKIE_SECURE=true`. The owner lab is still local-only, including its unauthenticated reveal route. Do not publish this server.
-
-Testing explicitly excludes real provider calls. Automated storage tests use simulated private-bucket responses. Use the hosted walkthrough only after the project connection is available.
+Run `python -m pytest -q` from the activated environment. The [tests](tests/) use temporary data and simulated provider responses. [See additional checks and troubleshooting](docs/studio.md#troubleshooting).

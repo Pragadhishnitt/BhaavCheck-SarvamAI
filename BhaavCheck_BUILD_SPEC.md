@@ -1,6 +1,10 @@
-# BhaavCheck: build specification
+[BhaavCheck](README.md) / Design notes
 
-You are a coding agent building this from an empty folder. Build in the milestone order in section 11. After each milestone, run the tests and report what works. Ask before committing or pushing.
+# BhaavCheck build specification
+
+This document records the original build plan and later milestone decisions. Some sections describe planned features. For the current workflow, start with [local setup](README.md#local-setup) or the [Studio guide](docs/studio.md).
+
+[Data model](#6-data-model) · [Security and quality](#10-security-and-quality) · [Milestones](#11-milestones) · [Owner workflow](#16-owner-studio-workflow-update)
 
 ## 1. Context and goal
 Solo entry for the Sarvam Year-End Hackathon, Beta Testers track. Submission closes at midnight IST at the end of 29 Dec 2026.

@@ -1,5 +1,6 @@
 """Private voter configuration and infrastructure. No owner or synthesis imports."""
 
+import hashlib
 import hmac
 import secrets
 import logging
@@ -156,6 +157,21 @@ def fingerprint(value):
     ).hex()
 
 
+def owner_round(study):
+    """The owner authorized the exact Hindi listening round before a phone test.
+
+    Bind that decision to the approved clip list, check bank and round size.
+    Keep the existing manifest serialization and Tamil session keys unchanged.
+    """
+    if not study or study.language != "hi" or study.scene or not study.human_reviewed:
+        return False
+    approved = os.getenv("HI_OWNER_ROUND", "")
+    if not re.fullmatch("[0-9a-f]{64}", approved):
+        return False
+    digest = hashlib.sha256(study.model_dump_json().encode()).hexdigest()
+    return hmac.compare_digest(approved, digest)
+
+
 def configuration(lang="ta"):
     """Return private blockers only to the operator."""
     if lang not in LANGUAGES:
@@ -208,7 +224,7 @@ def configuration(lang="ta"):
         if len(os.getenv(f"{prefix}_PILOT_KEY", "")) < 24:
             missing.append("private pilot key")
     elif release == "public":
-        if os.getenv(f"{prefix}_PHONE_VERIFIED") != "yes":
+        if os.getenv(f"{prefix}_PHONE_VERIFIED") != "yes" and not owner_round(study):
             missing.append("successful phone pilot")
     else:
         missing.append("release closed")

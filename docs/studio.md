@@ -1,0 +1,89 @@
+[BhaavCheck](../README.md) / Owner Studio
+
+# Studio guide
+
+[Local setup](../README.md#local-setup) · [Generate speech](#generate-real-speech) · [Prepare a pilot](#prepare-a-pilot) · [Results](#read-the-results) · [Storage](#use-supabase-storage)
+
+Open the [local Studio](http://127.0.0.1:8765/admin) and sign in. The Library groups real recordings by experiment, including the latest local live CLI batch when using local storage.
+
+## Review a batch
+
+1. In **Library**, select an experiment and an emotion. Choose **Play all** to compare performances. Click the waveform to seek.
+2. Open **Review** for the next active, unreviewed take. Flag wording or pronunciation problems separately from weak emotion. A flat performance can be useful evidence.
+3. Add notes and choose **Save & next**. Search the Library by sentence or voice to revisit a take. Deactivated takes leave the queue and can be restored from **Inactive**.
+
+## Generate real speech
+
+> [!CAUTION]
+> Live requests can spend credits. Check provider usage before retrying a failed or interrupted batch. Keep API keys, private model names and recordings out of Git.
+
+Set `SARVAM_API_KEY`, the private `TTS_MODEL` value and `MOCK_SARVAM=false` in `.env`. Restart the Studio. Choose one of the following workflows.
+
+### From the Studio
+
+Enable `STUDIO_LIVE_TTS=true` and restart. Transcription has its own switch and stays off by default. You can add comma-separated Tamil speaker IDs with `STUDIO_EXTRA_VOICES`.
+
+Choose **Create** or **Reuse settings**, enter a sentence in the target script and select emotions and take count. Cancel at the credit confirmation to preview the request for free. If you confirm, keep the tab open until generation finishes. After an interruption, refresh the Library before retrying.
+
+### From the command line
+
+Put one neutral Tamil sentence checked by a fluent speaker in `sentence.txt` without tags. The default voice is `gokul_ta_narration`. In an activated environment, start a new batch with one Happy take.
+
+```sh
+python scripts/generate_takes.py --live --first-only
+```
+
+Listen in the [blind player](http://127.0.0.1:8765/lab) and check credit usage. Running the first command again starts another batch. To finish the latest live batch, run this once.
+
+```sh
+python scripts/generate_takes.py --live --resume
+```
+
+Resume skips successful takes. Transient errors may cause up to three requests per remaining take. Run one generator at a time. To change the emotion, append the same option to both commands, such as `--emotion sad`. Choices are `happy`, `sad`, `angry`, `fear` and `neutral`.
+
+## Prepare a pilot
+
+Use **Languages** to review translations and English back-translations with a fluent speaker. Check pronunciation and run a phone pilot before opening each language.
+
+### Record listening checks
+
+In the local owner Studio, open **Languages → Prepare pilot** and select the language. Load a private question sheet or enter the lines and questions manually. Include a whole number or clock time as the private answer. Use **Record**, **Stop** and playback on each card. Retake a line as needed. The browser creates a mono PCM WAV and stops at 30 seconds. Existing WAV uploads still work. Voters and invited reviewers never need microphone access.
+
+Before a pool is ready, **Download private draft** saves the questions, answer key and recordings together on your device. Keep this file private and outside the repository. Restore it through the same file picker. To check a returned recording set, select the owner sheet and speaker draft together. Matching answers still need a fluent audio review. **Save private selection** sends the reviewed set to private storage and leaves release settings unchanged.
+
+### Licensed listening checks
+
+The project supports [Google FLEURS](https://huggingface.co/datasets/google/fleurs) human speech under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Conneau et al.](https://arxiv.org/abs/2205.12446) describe the collection. Selected files are converted to mono PCM WAV and level adjusted. Each licensed check needs a fluent review matched to the recording, question and answer. The listener sees the credit on the check. The study excludes these clips from emotion recognition scores.
+
+## Read the results
+
+Open [Results](http://127.0.0.1:8765/results) to compare vote counts, emotion mix-ups and differences between takes. Study rounds contain 12 or 15 distinct AI recordings. Recognition divides matching votes by all eligible votes, including **Can’t tell**. Owner reviews, private pilots, incomplete rounds and scene votes are excluded.
+
+- Treat groups with fewer than ten votes as too small for conclusions.
+- Compare matched text and voices before attributing differences to language or passage length.
+- Listeners volunteer. Identity and attention cannot be guaranteed. First language and professional experience are self-reported and can overlap.
+
+In **Scenes**, edit dialogue manually or request speaker suggestions. Shorter rounds use the available takes. The editor joins compatible winning recordings with a 300 ms pause between lines.
+
+## Use Supabase storage
+
+Local storage uses ignored files under `experiments/studio/`. The hosted backend uses a **separate** library. No automatic data migration occurs.
+
+1. Use a dedicated Supabase project. Set `DATABASE_URL` to its PostgreSQL connection URI with schema privileges, `SUPABASE_URL` to the project root, and `SUPABASE_SERVICE_KEY` to the server-side credential. Keep these out of Git. The service key alone cannot run SQL.
+2. Set `STUDIO_BACKEND=supabase` and leave both live switches false. Run `python -m app.store` once to apply the repeatable schema and provision/check the private bucket. Restart the server. The schema uses row-level security without public policies. Use a database role with server-side table access.
+3. Verify that the hosted library opens. No data is seeded. Only the server uses the signed audio links, which expire after 60 seconds. Local live import is disabled on this backend.
+4. Set `STUDIO_BACKEND=local` and restart to return to the local library. For future HTTPS use set `COOKIE_SECURE=true`. The owner lab is still local-only, including its unauthenticated reveal route. Do not publish this server.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Sign-in returns 503 | Set both `ADMIN_PASSWORD` and `SESSION_SECRET` in the root `.env`, then restart. |
+| Sign-in returns 429 | Wait one minute before trying again. |
+| Session disappears over local HTTP | Keep `COOKIE_SECURE=false` on loopback and use the same hostname throughout. |
+| The player reports no experiment | [Generate a mock batch](../README.md#5-try-the-player-without-spending-credits) and reload the player. |
+| Library is empty after a mock run | Open [the lab](http://127.0.0.1:8765/lab) for placeholders. The Library shows real takes only. |
+
+Run `python -m pytest -q` from a Git checkout. The confidentiality test inspects tracked files. Storage tests simulate private bucket responses.
+
+For an isolated microphone test, run `node tests/recorder.cjs` with Playwright and Chromium installed. Optionally set `CHROME_PATH` to a local Chrome executable. The test uses a simulated microphone on a disposable loopback server and never accesses the working library.

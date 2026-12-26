@@ -25,6 +25,7 @@ from voter.ballot import (
     RoundSize,
     Study,
     normalize_answer,
+    owner_round,
 )
 
 router = APIRouter()
@@ -429,6 +430,8 @@ def release_summaries():
         raw = row.pop("manifest")
         try:
             study = Study.model_validate_json(raw)
+            if owner_round(study):
+                row["owner_clips"] = study.clips
             row.update(
                 pool_size=len(study.clips),
                 per_listener=study.per_listener,
@@ -642,6 +645,10 @@ def prepare(data: Manifest):
     )
     from voter.main import candidates
 
+    if data.language == "hi" and os.getenv("HI_OWNER_ROUND") and not owner_round(study):
+        raise HTTPException(
+            409, "The public Hindi round is pinned. Prepare a new release before replacing it."
+        )
     with store.connection() as db:
         rows = candidates(
             lambda sql, *args: store.execute(db, sql, *args), study, "", ""
