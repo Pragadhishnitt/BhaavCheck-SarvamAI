@@ -549,3 +549,109 @@ def test_pilot_invitation_is_owner_only_and_not_prefetched(owner, monkeypatch):
     assert owner.post(route).status_code == 404
     assert owner.post(API + "logout").is_success
     assert owner.post(route).status_code == 401
+
+
+def test_balanced_comparisons_and_cost(owner, monkeypatch):
+    from app import voices
+
+    monkeypatch.setenv("STUDIO_LIVE_TTS", "true")
+    monkeypatch.setattr(
+        voices, "CATALOGUE", {"en-IN": {"voices": ["a", "b", "c"], "suggestions": {}}}
+    )
+    route = API + "comparisons"
+    payload = dict(
+        sentence="The keys are here. Come inside.",
+        language="en-IN",
+        takes=3,
+        live=True,
+        per_sentence=True,
+        pairs={e: ["a", "b"] for e in lab.EMOTIONS},
+        confirm_calls=30,
+    )
+    for invalid in [
+        dict(confirm_calls=15),
+        dict(pairs={"happy": ["a", "a"]}, confirm_calls=6),
+        dict(pairs={"fear": ["a", "x"]}, confirm_calls=6),
+        dict(pairs={"shout": ["a", "b"]}, confirm_calls=6),
+        dict(live=False),
+        dict(scene_id="bad"),
+    ]:
+        assert owner.post(route, json=payload | invalid).status_code == 422
+    assert not studio.library()
+    clips = owner.post(route, json=payload).json()["clips"]
+    assert len(clips) == 30 and len({c["comparison"] for c in clips}) == 1
+    assert len({c["experiment_id"] for c in clips}) == 2
+    for label in lab.EMOTIONS:
+        for voice in ("a", "b"):
+            takes = [
+                c
+                for c in clips
+                if c["intended_emotion"] == label and c["voice"] == voice
+            ]
+            assert [x["take_no"] for x in takes] == [1, 2, 3]
+            assert all(x["status"] == "queued" and x["per_sentence"] for x in takes)
+    pairs = {"happy": ["a", "b"], "sad": ["c", "a"]}
+    clips = owner.post(
+        route, json=payload | dict(pairs=pairs, confirm_calls=12)
+    ).json()["clips"]
+    assert len(clips) == 12
+    assert all(c["voice"] in pairs[c["intended_emotion"]] for c in clips)
+    lab.SarvamAI.assert_not_called()
+
+
+def test_atomic_comparison_queue(owner, monkeypatch):
+    monkeypatch.setenv("STUDIO_LIVE_TTS", "true")
+    # The first two voices fit because neutral has no tag. The third would overflow.
+    monkeypatch.setitem(lab.LANGUAGES["en-IN"], "voice", "a,b,c,d")
+    data = dict(
+        sentence="a" * 499,
+        language="en-IN",
+        takes=1,
+        live=True,
+        pairs={"neutral": ["a", "b"], "happy": ["c", "d"]},
+        confirm_calls=4,
+    )
+    assert owner.post(API + "comparisons", json=data).status_code == 422
+    assert not studio.library()
+
+
+def test_scene_controls_require_manual_selection(owner, monkeypatch):
+    from app import scenes
+
+    monkeypatch.setenv("STUDIO_LIVE_TTS", "true")
+    monkeypatch.setitem(lab.LANGUAGES["en-IN"], "voice", "audition")
+    line = "Just a moment [COUGH]</whisper> Come in."
+    body = dict(
+        language="en-IN",
+        title="Quiet",
+        script=line,
+        takes=1,
+        confirm_calls=1,
+        lines=[dict(speaker="Host", text=line, voice="audition", emotion="whisper")],
+    )
+    clip = owner.post(API + "scenes", json=body).json()["clips"][0]
+    assert studio.one(clip["id"])["tagged_text"] == "<whisper>" + line
+    assert not studio.compare(line, "Just a moment Come in.")["missing"]
+    row = clip | dict(status="ready", votes=10, matches=10)
+    assert scenes.winner([row]) is None
+    assert scenes.winner([row], clip["id"]) == clip["id"]
+    assert not scenes.research.report()["takes"]
+    lab.SarvamAI.assert_not_called()
+
+
+@pytest.mark.parametrize("code", [400, 403, 422, 429, 503, 504])
+def test_studio_failures_and_backoff(owner, batch, code):
+    from sarvamai.core.api_error import ApiError
+
+    clip = studio.library()[0]
+    url = API + "clips/" + clip["id"] + "/generate?paid=true"
+    call = batch.return_value.text_to_speech.convert
+    call.side_effect = ApiError(
+        status_code=code, headers={"Retry-After": "90"}, body="sensitive details"
+    )
+    result = owner.post(url).json()["error"]
+    assert str(code) in result and "sensitive" not in result
+    if code in (429, 503, 504):
+        response = owner.post(url)
+        assert response.status_code == 429 and int(response.headers["retry-after"]) > 0
+    assert call.call_count == 1

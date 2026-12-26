@@ -1,7 +1,7 @@
 // Isolated phone flow. No study connection, microphone or real materials.
 const {chromium}=require('playwright')
 const assert=require('node:assert/strict')
-const numbers={ta:'௨௩',hi:'२३',te:'౨౩',ml:'൨൩',kn:'೨೩',bn:'২৩',mr:'२३',gu:'૨૩',pa:'੨੩',od:'୨୩'}
+const numbers={en:'23',ta:'௨௩',hi:'२३',te:'౨౩',ml:'൨൩',kn:'೨೩',bn:'২৩',mr:'२३',gu:'૨૩',pa:'੨੩',od:'୨୩'}
 
 function silentWav(){
   const wav=Buffer.alloc(44+4800)
@@ -68,7 +68,7 @@ async function run(){
       assert(await next.isEnabled())
     }
     assert.deepEqual(errors,[])
-    console.log('All ten phone flows passed. Playback, native digits, time, submissions and emotion controls.')
+    console.log('All eleven phone flows passed. Playback, native digits, time, submissions and emotion controls.')
   }finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1})

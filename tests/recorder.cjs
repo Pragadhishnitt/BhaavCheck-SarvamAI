@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const http = require('node:http')
 const {chromium} = require('playwright')
 
-const languages = ['ta','hi','ml','te','kn','bn','mr','gu','pa','od']
+const languages = ['ta','en','hi','ml','te','kn','bn','mr','gu','pa','od']
 const library = {
   languages: Object.fromEntries(languages.map(code => [code+'-IN',{name:code,native:code,voices:[]}])),
   clips: Array.from({length:12}, (_,i) => ({
@@ -14,6 +14,14 @@ const library = {
     intended_emotion:i%2?'happy':'sad', flags:[], warnings:[], missing:[], extra:[]
   }))
 }
+library.clips[0].comparison=library.clips[2].comparison='paired'
+library.clips[2].experiment_id='second'
+library.clips[2].voice='second'
+library.tts=true
+library.languages['en-IN'].voices=['first','second','third']
+library.languages['en-IN'].suggestions={happy:['first','third']}
+library.scene_styles=['happy','sad','angry','fear','neutral','whisper','confused','shout','lust']
+library.sounds=['[LAUGH]','[CRY]','[SIGH]','[COUGH]']
 const prompts = Array.from({length:4}, (_,i) => ({
   line:'Read line '+i, question:'Question '+i, choices:['1','2','7:45','௪'], answer:i+1
 }))
@@ -58,6 +66,32 @@ async function run(){
       return route.fulfill({json:data[path]})
     })
     await page.goto(host+'/admin')
+    await page.getByText('Compare Sad with Second',{exact:false}).click()
+    await page.getByText('Compare Sad with Test',{exact:false}).waitFor()
+    await page.locator('nav [data-tab=new]').click()
+    await page.selectOption('#language','en-IN')
+    await page.fill('#sentence','Wait here. We can talk.')
+    await page.click('#all')
+    assert.equal(await page.inputValue('#voicePlan'),'pair')
+    assert.equal(await page.innerText('#total'),'30 takes')
+    assert.equal(await page.textContent('#taggedLines code:first-of-type'),'<happy>Wait here. <happy>We can talk.')
+    await page.click('#run')
+    assert((await page.innerText('#confirmTitle')).includes('30'))
+    await page.click('#cancel')
+    await page.selectOption('#secondVoice','first')
+    assert(await page.locator('#run').isDisabled())
+    await page.selectOption('#voicePlan','mix')
+    assert.equal(await page.inputValue('[aria-label="Happy voice B"]'),'third')
+    assert.equal(await page.locator('#voicePairs select:visible').count(),10)
+    assert(await page.locator('#run').isEnabled())
+    await page.fill('#sentence','Wait here. We can talk. Later.')
+    assert(await page.locator('#run').isDisabled())
+    await page.getByText('Study controls',{exact:true}).click()
+    await page.selectOption('#placement','passage')
+    assert(await page.locator('#run').isEnabled())
+    await page.selectOption('#language','ml-IN')
+    assert(await page.locator('#run').isDisabled())
+    assert.equal(submissions.length,0)
     await page.locator('nav [data-tab=languages]').click()
     await page.locator('[data-panel=launchPanel]').click()
     const cards=page.locator('.checkCard'), first=cards.first()

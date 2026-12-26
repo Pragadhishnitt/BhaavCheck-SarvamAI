@@ -111,8 +111,14 @@ def compare_voices(data: Comparison):
         raise HTTPException(422, "Confirm the exact call count for both voices.")
     allowed = voices(data.language)
     for emotion, pair in data.pairs.items():
-        if emotion not in lab.EMOTIONS or pair[0] == pair[1] or any(v not in allowed for v in pair):
-            raise HTTPException(422, "Choose two different voices in the study language.")
+        if (
+            emotion not in lab.EMOTIONS
+            or pair[0] == pair[1]
+            or any(v not in allowed for v in pair)
+        ):
+            raise HTTPException(
+                422, "Choose two different voices in the study language."
+            )
         for voice in pair:
             groups.setdefault(voice, []).append(emotion)
     common = data.model_dump(exclude={"pairs", "confirm_calls"})
@@ -120,8 +126,16 @@ def compare_voices(data: Comparison):
     # Use the existing per-voice experiment schema, committing the whole plan once.
     with store.connection() as db:
         return [
-            create(Experiment(**common, voice=v, emotions=labels, confirm_calls=len(labels)*data.takes),
-                   db=db, comparison=comparison)
+            create(
+                Experiment(
+                    **common,
+                    voice=v,
+                    emotions=labels,
+                    confirm_calls=len(labels) * data.takes,
+                ),
+                db=db,
+                comparison=comparison,
+            )
             for v, labels in groups.items()
         ]
 
@@ -143,12 +157,19 @@ def create(data, source="studio", imported=None, *, db=None, comparison=None):
         )
     try:
         prompts = {
-            e: lab.prompt(data.sentence, e, data.language, scene=bool(data.scene_id), per_sentence=data.per_sentence) for e in data.emotions
+            e: lab.prompt(
+                data.sentence,
+                e,
+                data.language,
+                scene=bool(data.scene_id),
+                per_sentence=data.per_sentence,
+            )
+            for e in data.emotions
         }
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     eid = uuid4().hex if imported is None else source
-    with (store.connection() if db is None else nullcontext(db)) as db:
+    with store.connection() if db is None else nullcontext(db) as db:
         if (
             imported is not None
             and store.execute(
@@ -358,10 +379,15 @@ def generate(cid, paid):
     if history:
         wait = math.ceil(history[-1].get("retry_at", 0) - time.time())
         if wait > 0:
-            raise HTTPException(429, f"Wait {wait} seconds before retrying.", headers={"Retry-After": str(wait)})
+            raise HTTPException(
+                429,
+                f"Wait {wait} seconds before retrying.",
+                headers={"Retry-After": str(wait)},
+            )
     if not store.write(
         "update clips set status='generating' where id=? and status in ('queued','failed') and history=?",
-        cid, r["history"],
+        cid,
+        r["history"],
     ):
         raise HTTPException(409, "Already started.")
     start = time.monotonic()
@@ -394,11 +420,15 @@ def generate(cid, paid):
             400: "400 · Check text length, spoken words, voice, language and settings.",
             403: "403 · Check the speech API key and access.",
             422: "422 · Confirm speech access for this account with Sarvam.",
-        }.get(status, "Generation or storage failed. Check the request before retrying.")
+        }.get(
+            status, "Generation or storage failed. Check the request before retrying."
+        )
         if request_id:
             err = "Speech returned but saving failed. A retry may cost another call."
         elif status in (429, 503, 504):
-            delay = math.ceil(lab.retry_delay(getattr(exc, "headers", None) or {}, len(history)))
+            delay = math.ceil(
+                lab.retry_delay(getattr(exc, "headers", None) or {}, len(history))
+            )
             meta["retry_at"] = time.time() + delay
             err = f"{status} · Service busy. Wait {delay} seconds before retrying, or shorten the line."
         path = duration = None

@@ -80,7 +80,11 @@ def home():
     return FileResponse(UI / "home.html")
 
 
-def public_languages():
+def round_key(release, study):
+    return release + ("-scene-" if study.scene else "-study-") + b.fingerprint(study.model_dump_json())
+
+
+def public_languages(cookies=None):
     # Recheck from the same manifest, approvals and eligible pool used at join.
     # Discovery creates no listener, playback ticket or assignment.
     result = []
@@ -93,6 +97,15 @@ def public_languages():
         try:
             with b.transaction() as run:
                 available(run, ("", "", study))
+                if cookies:
+                    cohort = round_key("public", study)
+                    name_key = cookie_name(cohort)
+                    sid = b.unpack(cookies.get(name_key), name_key, 86400)
+                    if sid and run(
+                        "select 1 from listeners where id=? and cohort=? and completed_at is not null",
+                        sid, cohort,
+                    ).fetchone():
+                        continue
         except HTTPException as exc:
             if exc.status_code != 403:
                 raise
@@ -107,7 +120,7 @@ def language_picker(request: Request, after: str = ""):
         raise HTTPException(403, CLOSED)
     status = 200
     try:
-        options = public_languages()
+        options = public_languages(request.cookies if after in CODE_LANGUAGE else None)
         # A completed listener can look for a different round without resetting
         # their existing session. This filter has no effect on authorization.
         other = after in CODE_LANGUAGE
@@ -126,9 +139,16 @@ def language_picker(request: Request, after: str = ""):
         status = 503
         cards = ""
         message = "We couldn’t load the open rounds. Please try again."
-    if not cards:
-        cards = f'<p class="empty">{message} <a href="/languages">Refresh</a></p>'
     template = (UI / "languages.html").read_text()
+    if not cards:
+        if status == 200 and after in CODE_LANGUAGE:
+            template = template.replace("Choose a <em>language</em>", "Thanks for <em>listening!</em>").replace(
+                "Pick a language you understand well. You’ll hear two short listening checks before you vote.",
+                "There are no other rounds for you right now.",
+            )
+            cards = f'<p class="empty">{message}</p>'
+        else:
+            cards = f'<p class="empty">{message} <a href="/languages">Refresh</a></p>'
     return Response(template.replace("<!-- rounds -->", cards), status, media_type="text/html")
 
 
@@ -178,11 +198,7 @@ def context(request: Request, lang: str = "ta"):
         os.environ[f"{lang.upper()}_PILOT_KEY"].encode(),
     ):
         raise HTTPException(403, CLOSED)
-    cohort = (
-        release
-        + ("-scene-" if study.scene else "-study-")
-        + b.fingerprint(study.model_dump_json())
-    )
+    cohort = round_key(release, study)
     cookie = cookie_name(cohort)
     sid = b.unpack(request.cookies.get(cookie), cookie, 86400)
     if request.url.path != "/api/state" and not sid:

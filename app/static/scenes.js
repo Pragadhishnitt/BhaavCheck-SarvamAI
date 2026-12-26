@@ -10,7 +10,7 @@ function configureSounds(){
 }
 function sceneLinePreview(text,style){
  const prefix=style==='neutral'?'':'<'+style+'>',close='</'+style+'>'
- const plain=(data.sounds||[]).reduce((s,m)=>s.replaceAll(m,''),text)
+ const plain=(data.sounds||[]).reduce((s,m)=>s.replaceAll(m,' '),text)
  const [start,...rest]=text.split(close)
  const boundary=/(?<=[.!?।॥…])(\s+)(?=\S)/gu
  const spoken=prefix?plain.replace(close,''):plain

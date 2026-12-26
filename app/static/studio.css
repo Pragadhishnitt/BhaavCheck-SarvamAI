@@ -158,6 +158,7 @@ table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;text-a
 td,th{padding:10px;border-bottom:1px solid var(--line);white-space:nowrap}
 th{position:sticky;top:0;background:#f5f3ee;color:#525167}
 .caution,a{color:#a64217}
+@media(max-width:520px){nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding-left:0}nav button{padding:10px 2px}}
 @media(max-width:760px){.metrics{display:flex;gap:5px}.metrics>div{flex:1;padding:10px}.metrics h2{font-size:24px}nav{justify-content:start}}
 .stack{display:grid;gap:13px;margin-block:14px;min-width:0}
 .stack>*{min-width:0}

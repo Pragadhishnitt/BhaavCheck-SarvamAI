@@ -62,18 +62,27 @@ def prompt(sentence, emotion, language="ta-IN", *, scene=False, per_sentence=Fal
     close = f"</{emotion}>"
     if scene:
         for sound in SOUNDS:
-            plain = plain.replace(sound, "")
+            plain = plain.replace(sound, " ")
         if prefix and close in plain:
             before, _, after = plain.partition(close)
             if not all(any(c.isalpha() for c in part) for part in (before, after)):
                 raise ValueError("Put spoken words before and after a closing tag.")
             plain = before + after
     if any(c in plain for c in "<>[]\r\n"):
-        raise ValueError("Use one line. Only Scenes accepts supported sounds and a matching closing tag.")
+        raise ValueError(
+            "Use one line. Only Scenes accepts supported sounds and a matching closing tag."
+        )
     lo, hi = LANGUAGES[language]["range"]
-    if any(c.isalpha() and not lo <= c <= hi and
-           (language == "en-IN" and "LATIN" not in unicodedata.name(c, "") or
-            0x900 <= ord(c) < 0xE00) for c in plain):
+    if any(
+        c.isalpha()
+        and not lo <= c <= hi
+        and (
+            language == "en-IN"
+            and "LATIN" not in unicodedata.name(c, "")
+            or 0x900 <= ord(c) < 0xE00
+        )
+        for c in plain
+    ):
         raise ValueError("Check the script of each word.")
     if not any(lo <= c <= hi and c.isalpha() for c in plain):
         raise ValueError("Provide a reviewed sentence in the target script.")
@@ -81,8 +90,15 @@ def prompt(sentence, emotion, language="ta-IN", *, scene=False, per_sentence=Fal
     if per_sentence:
         before, separator, after = sentence.partition(close)
         if len(SENTENCE_BREAK.findall(plain.strip())) > 1:
-            raise ValueError("Use one or two sentences per request, or choose the passage control.")
-        tagged = prefix + SENTENCE_BREAK.sub(lambda m: m[0] + prefix, before) + separator + after
+            raise ValueError(
+                "Use one or two sentences per request, or choose the passage control."
+            )
+        tagged = (
+            prefix
+            + SENTENCE_BREAK.sub(lambda m: m[0] + prefix, before)
+            + separator
+            + after
+        )
     if len(tagged) > 500:
         raise ValueError("Tagged text exceeds 500 characters.")
     return sentence, tagged
@@ -123,7 +139,7 @@ def retry_delay(headers, attempt):
                 return max(0, parsedate_to_datetime(value).timestamp() - time.time())
             except (ValueError, TypeError, OverflowError):
                 pass
-    return 2**min(6, attempt)
+    return 2 ** min(6, attempt)
 
 
 def convert(client, params, row, first):

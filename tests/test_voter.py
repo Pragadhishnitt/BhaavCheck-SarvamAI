@@ -354,6 +354,9 @@ def test_session(study, attempts):
         assert c.get(data["audio"]).status_code == 409
         data = next(r.json() for r in results if r.is_success)
     assert data == c.get("/api/state").json() == {"stage": "done"}
+    # Coming back from a second language should not suggest a completed round.
+    assert "caught up" in c.get("/languages?after=" + v.PUBLIC_CODES["en"]).text
+    assert v.PUBLIC_CODES["ta"] in c.get("/languages").text
     with b.transaction() as run:
         assert (
             run("select count(distinct clip_id) as n from votes").fetchone()["n"] == 12
@@ -1119,3 +1122,35 @@ def test_unavailable_picker_stays_private(study, monkeypatch):
     r = browser().get("/languages")
     assert r.status_code == 503 and "Refresh" in r.text
     assert "secret" not in r.text and "/vote?lang=" not in r.text
+
+
+def test_switch_to_another_released_language(study, monkeypatch):
+    c = browser()
+    ta = v.PUBLIC_CODES["ta"]
+    en = v.PUBLIC_CODES["en"]
+    assert 'href="/languages?after=' + ta + '"' in c.get("/vote?lang=ta").text
+    assert "caught up" in c.get("/languages?after=" + ta).text
+    monkeypatch.setattr(
+        v,
+        "public_languages",
+        lambda cookies=None: [
+            (ta, "ta", "Tamil", "தமிழ்", 15),
+            (en, "en", "English", "English", 12),
+        ],
+    )
+    page = c.get("/languages?after=" + ta)
+    assert "lang=" + en in page.text and "lang=" + ta not in page.text
+    assert c.get("/api/state?lang=" + en).status_code == 403
+    assert "/languages?after=" + en in c.get("/vote?lang=" + en).text
+    assert "English · English" not in page.text
+    assert not c.cookies
+
+
+def test_english_fleurs_source_is_distinct():
+    checks = [
+        dict(check, fleurs=dict(file=f"{i}.wav", locale="en_us", sha256="a" * 64))
+        for i, check in enumerate(CHECKS)
+    ]
+    b.Study(language="en", clips=ROUNDS, checks=checks, human_reviewed=True)
+    with pytest.raises(ValueError):
+        b.Study(language="hi", clips=ROUNDS, checks=checks, human_reviewed=True)

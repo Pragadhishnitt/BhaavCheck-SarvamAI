@@ -13,6 +13,7 @@ const {chromium}=require('playwright')
    const req=r.request(),url=new URL(req.url()),path=url.pathname
    requests.push(path)
    if(url.hostname!=='finish.invalid'||req.method()!=='GET'){failures.push('Unexpected request');return r.abort()}
+   if(path==='/languages')return r.fulfill({path:'voter/listener/languages.html'})
    if(path==='/vote')return r.fulfill({path:'voter/listener/index.html'})
    if(path.startsWith('/listen/'))return r.fulfill({path:'voter/listener/'+path.split('/').at(-1)})
    if(path==='/api/state')return r.fulfill({json:{stage:failed?'failed':'done'}})
@@ -41,6 +42,11 @@ const {chromium}=require('playwright')
    assert.equal(await page.locator('#nativeThanks').getAttribute('lang'),lang==='od'?'or':lang)
    assert((await page.locator('#nativeThanks').textContent()).length>1)
   }
+  const visits=requests.length
+  await page.tap('#anotherLanguage')
+  await page.waitForURL('https://finish.invalid/languages')
+  await page.locator('.picker').waitFor()
+  assert(!requests.slice(visits).some(path=>path.startsWith('/api/')))
   failed=true
   await go('ta')
   await page.getByText('Thanks for trying.').waitFor()

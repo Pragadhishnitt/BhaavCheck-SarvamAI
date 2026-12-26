@@ -93,7 +93,9 @@ def create(data: Scene):
         )
         require(line.voice in studio.voices(data.language))
         try:
-            lab.prompt(line.text, line.emotion, data.language, scene=True, per_sentence=True)
+            lab.prompt(
+                line.text, line.emotion, data.language, scene=True, per_sentence=True
+            )
         except ValueError as exc:
             raise HTTPException(422, str(exc))
     sid = uuid4().hex

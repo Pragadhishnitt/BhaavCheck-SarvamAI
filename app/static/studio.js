@@ -279,6 +279,12 @@ function render(keepPlaying=false){
  const bar=node('div','','tools')
  for(const value of labels)bar.append(button(title(value),()=>{emotion=value;render()},value===emotion?'selected':''))
  panel.append(bar)
+ if(c.comparison){
+  const other=clips.find(x=>x.comparison===c.comparison&&x.voice!==c.voice&&x.intended_emotion===emotion)
+  if(other)panel.append(button('Compare '+title(emotion)+' with '+voiceName(other.voice)+' →',()=>{
+   stop();resetFilters();emotion=other.intended_emotion;selected=other.experiment_id;render()
+  },'link'))
+ }
  const tracks=[]
  for(const item of batch.filter(x=>x.intended_emotion===emotion)){
   if(item.status!=='ready'){
@@ -508,11 +514,14 @@ async function generate(rows,stt){
   for(const [i,c] of rows.entries()){
    if(i&&selected===rows[i-1].experiment_id)selected=c.experiment_id
    $('#progress').textContent=voiceName(c.voice)+' · Generating '+(i+1)+' of '+rows.length+' · '+title(c.intended_emotion)+' · Take '+c.take_no+'. Keep this page open.'
+   const prior=c.status
    c.status='generating'
    if(i===0)show('library')
    else if(tab==='library'&&selected===c.experiment_id)render(true)
    const path='clips/'+c.id+'/'
-   const result=await api(path+'generate?paid=true',{})
+   let result
+   try{result=await api(path+'generate?paid=true',{})}
+   catch(err){c.status=prior;throw err}
    Object.assign(c,result,{status:result.error?'failed':'ready'})
    if(result.error){message(result.error+' Batch paused. Review before retrying.',true);return}
    counts()
@@ -525,7 +534,7 @@ async function generate(rows,stt){
   }
   message('Saved '+rows.length+(rows.length===1?' take.':' takes.'))
  }catch(err){
-  message('Batch interrupted. Refresh the library before retrying any paid request.',true)
+  message((err.message||'Batch interrupted.')+' Refresh the library before retrying any paid request.',true)
  }finally{
   setBusy(false)
   counts()

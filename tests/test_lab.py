@@ -122,3 +122,46 @@ def test_retry_and_recover(monkeypatch, isolated):
     assert len(web.get("/api/experiment").json()["clips"]) == 2
     lab.generate(False, True)
     assert len(web.get("/api/experiment").json()["clips"]) == 3
+
+
+def test_study_and_scene_controls_are_distinct():
+    line = "The lift is here. The doors just opened."
+    assert lab.prompt(line, "sad", "en-IN", per_sentence=True)[1] == (
+        "<sad>The lift is here. <sad>The doors just opened."
+    )
+    assert lab.prompt(line, "neutral", "en-IN", per_sentence=True)[1] == line
+    assert lab.prompt(line, "sad", "en-IN")[1] == "<sad>" + line
+    assert (
+        lab.prompt("चाबी मिली। अब चलें?", "fear", "hi-IN", per_sentence=True)[1]
+        == "<fear>चाबी मिली। <fear>अब चलें?"
+    )
+    for style in ("confused", "lust", "whisper", "shout"):
+        with pytest.raises(ValueError):
+            lab.prompt(line, style, "en-IN")
+        for sound in lab.SOUNDS:
+            text = f"Stay here {sound}</{style}> I will return."
+            assert (
+                lab.prompt(text, style, "en-IN", scene=True, per_sentence=True)[1]
+                == f"<{style}>" + text
+            )
+    for bad in (
+        "[SIGH]",
+        "[YAWN] Wait",
+        "[/LAUGH] Wait",
+        "Please [CR[LAUGH]Y] wait",
+        "Please </sa[SIGH]d> wait",
+        "Wait </fear> now",
+        "<speak>Wait</speak>",
+        "<sad>Wait",
+        "[cry] Wait",
+        "Wait</sad>",
+        "तैयार",
+    ):
+        with pytest.raises(ValueError):
+            lab.prompt(bad, "sad", "en-IN", scene=True)
+    with pytest.raises(ValueError):
+        lab.prompt("One. Two! Three.", "sad", "en-IN", per_sentence=True)
+    with pytest.raises(ValueError):
+        lab.prompt("One. " + "x" * 484, "happy", "en-IN", per_sentence=True)
+    with pytest.raises(ValueError):
+        lab.prompt("Wait [SIGH]", "sad", "en-IN")
