@@ -250,14 +250,15 @@ th{position:sticky;top:0;background:#f5f3ee;color:#525167}
 #savePlan{padding-left:0}
 .pendingCard .notice{font-size:13px;margin-top:9px}
 .pendingCard .tools{gap:10px}
-.pendingCard .verified{background:#e6f3ec;color:var(--green)}
-.pendingCard .waiting{background:#f6eee0;color:#81551e}
+.wordingReview.verified{background:#e6f3ec;color:var(--green)}
+.wordingReview.waiting{background:#f6eee0;color:#81551e}
 .pendingCard.selectedDraft{border-color:#de8d67;box-shadow:0 0 0 2px #fbe2cf}
 .pendingActions{display:grid;min-width:150px;gap:4px}
 .pendingActions .primary{padding:12px 18px}
 #draftInfo{margin:14px 0;background:#f7f4ee;padding:10px 14px;border-radius:12px}
 #draftInfo p{color:var(--ink);font-weight:570}
 #draftInfo .tools{gap:12px}
+#draftStatus small{display:block;margin-top:6px;font-weight:450}
 #sentence[readonly]{background:#f7f4ee}
 @media(max-width:640px){
  .libraryTabs button{padding:10px;font-size:13px}

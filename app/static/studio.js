@@ -278,7 +278,16 @@ function render(keepPlaying=false){
  heading.append(node('span',voiceName(c.voice)+' · '+data.languages[c.language].name,'kicker'),node('span',local(c)?'Local only':data.remote?'Private Supabase':'Local storage','pill'))
  const text=node('h3',c.sentence)
  text.lang=c.language
- panel.append(heading,text,node('small',date(c)+' · '+batch.filter(pending).length+' pending review'))
+ panel.append(heading,text)
+ const blockedWording=c.draft_id&&(!c.english_reviewed||c.needs_changes)
+ if(c.draft_id){
+  const wording=node('div','','tools')
+  const badge=creationQueue.reviewBadge({...c,stale:!c.english_reviewed},'Native review needed for voting')
+  wording.append(node('small','Wording · v'+c.draft_revision),badge)
+  if(blockedWording)wording.append(node('small','Check the current wording in Languages.'))
+  panel.append(wording)
+ }
+ panel.append(node('small',date(c)+' · '+batch.filter(pending).length+' pending review'))
  const labels=[...new Set(batch.map(x=>x.intended_emotion))]
  if(!labels.includes(emotion))emotion=labels[0]
  const bar=node('div','','tools')
@@ -295,7 +304,7 @@ function render(keepPlaying=false){
   if(item.status!=='ready'){
    const row=node('div','','track')
    row.append(node('strong','Take '+item.take_no),node('small',item.error||title(item.status)))
-   if(!busy&&data.tts&&['failed','queued'].includes(item.status)){
+   if(!busy&&data.tts&&!blockedWording&&['failed','queued'].includes(item.status)){
     row.append(button(item.error?'Retry':'Generate',async()=>{
      if(await confirmCost('Generate one take?',item.sentence+'\nOne paid speech request.','Generate'))await generate([item],false)
     },'link'))
@@ -325,7 +334,7 @@ function render(keepPlaying=false){
  },'link'))
  foot.append(node('small',local(c)?'Audio and notes stay on this computer.':''))
  if(local(c))foot.append(button('Blind listen ↗',()=>location.href='/lab'))
- if(!c.scene_id)foot.append(button('Reuse settings',()=>{
+ if(!c.scene_id&&!blockedWording)foot.append(button('Reuse settings',()=>{
   $('#sentence').value=c.sentence
   clearDraft();selectLanguage(c.language);$('#voicePlan').value='single';$('#voice').value=c.voice
   $('#placement').value=c.per_sentence?'sentence':'passage'

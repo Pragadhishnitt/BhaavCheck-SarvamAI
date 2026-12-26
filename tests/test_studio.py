@@ -499,6 +499,50 @@ def test_private_routes(client):
         assert client.post(API + path, json={}).status_code == 401
 
 
+def test_private_generation_without_native_review_and_later_revision_request(
+    owner, batch
+):
+    store.write("insert into study_sources values('s','a','en-IN','a',true,1,'now')")
+    store.write(
+        "insert into study_drafts values('d','s','ta-IN',?,'a',1,true,false)",
+        DATA["sentence"],
+    )
+    plan = dict(
+        DATA,
+        draft_id="d",
+        draft_revision=1,
+        emotions=["sad"],
+        takes=2,
+        live=True,
+        confirm_calls=2,
+    )
+    first, second = owner.post(API + "experiments", json=plan).json()["clips"]
+
+    def url(clip):
+        return API + "clips/" + clip["id"] + "/generate?paid=true"
+
+    assert owner.post(url(first)).json()["request_id"] == "fixture"
+    assert not studio.one(first["id"])["native_reviewed"]
+
+    # Withdrawing approval, a stale back-translation and an explicit change request
+    # must stop the next paid call even when the batch has already been created.
+    store.write("update study_drafts set english_reviewed=false")
+    assert owner.post(url(second)).status_code == 409
+    store.write("update study_drafts set english_reviewed=true, back_translation=''")
+    assert owner.post(url(second)).status_code == 409
+    assert owner.post(API + "experiments", json=plan).status_code == 422
+    store.write("update study_drafts set back_translation='a'")
+    store.write("insert into review_invites values('i','ta-IN',0,false,'now')")
+    store.write(
+        "insert into review_items values('i','draft','d',1,'revise','Check wording',1)"
+    )
+    assert owner.post(url(second)).status_code == 409
+    assert owner.post(API + "experiments", json=plan).status_code == 422
+    assert owner.get(API + "preparation").json()["drafts"][0]["needs_changes"]
+    assert studio.one(second["id"])["status"] == "queued"
+    batch.return_value.text_to_speech.convert.assert_called_once()
+
+
 def test_approval_stale_before_synthesis(owner, monkeypatch, batch):
     store.write("insert into study_sources values('s','a','en-IN','a',true,1,'now')")
     store.write(
@@ -715,10 +759,9 @@ def test_pending_creation_follows_current_approved_revision(
         route = API + "experiments"
         payload.update(voice="a", emotions=["sad"], confirm_calls=1)
 
-    assert owner.post(route, json=payload).status_code == 422
-    assert len(pending()) == 1 and not studio.library()
-    store.write("update study_drafts set native_reviewed=true")
-    assert pending()[0]["native_reviewed"]
+    # Absence of a native review never creates a native approval.
+    assert owner.post(route, json=payload | dict(sentence="चाबी है")).status_code == 422
+    assert owner.post(route, json=payload | dict(draft_id=None)).status_code == 422
     assert owner.post(route, json=payload | dict(confirm_calls=99)).is_error
     assert len(pending()) == 1 and not studio.library()
     saved = owner.post(route, json=payload)
@@ -728,7 +771,13 @@ def test_pending_creation_follows_current_approved_revision(
         c["draft_id"] == "d" and c["draft_revision"] == 1 for c in studio.library()
     )
     assert not pending()
-    assert owner.get(API + "preparation").json()["drafts"][0]["has_batch"]
+    assert all(
+        c["english_reviewed"] and not c["native_reviewed"] for c in studio.library()
+    )
+    current = owner.get(API + "preparation").json()["drafts"][0]
+    assert current["has_batch"] and not current["native_reviewed"]
+    store.write("update study_drafts set native_reviewed=true")
+    assert all(c["native_reviewed"] for c in studio.library())
 
     # A changed reference invalidates even identical wording. The earlier batch stays intact.
     assert owner.put(
@@ -738,6 +787,7 @@ def test_pending_creation_follows_current_approved_revision(
     approve(2)
     store.write("update study_drafts set native_reviewed=true")
     assert pending()[0]["revision"] == 2
+    assert all(not c["native_reviewed"] for c in studio.library())
     assert owner.post(route, json=payload).status_code == 422
     assert len(pending()) == 1
     assert owner.put(

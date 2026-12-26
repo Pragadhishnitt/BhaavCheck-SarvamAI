@@ -424,6 +424,32 @@ def test_private_audio(monkeypatch):
     )
 
 
+def test_private_translation_requires_current_native_approval_to_vote(study):
+    with b.transaction() as run:
+        run(
+            "insert into study_sources values('s','words','en-IN','words',true,1,'now')"
+        )
+        run(
+            "insert into study_drafts values('d','s','ta-IN','private sentence','words',1,true,false)"
+        )
+        run(
+            """insert into experiment_details(experiment_id,draft_id,revision,sentence_count,settings)
+            values(?,'d',1,1,'{}')""",
+            ROUNDS[0],
+        )
+
+        def eligible():
+            rows = v.candidates(run, b.configuration()[0], "new", "public")
+            return {row["id"] for row in rows}
+
+        # This clip already has audio approval. Its translated wording is checked separately.
+        assert eligible() == set(ROUNDS[1:])
+        run("update study_drafts set native_reviewed=true")
+        assert eligible() == set(ROUNDS)
+        run("update study_drafts set revision=2")
+        assert eligible() == set(ROUNDS[1:])
+
+
 def test_balancing_and_expired_link(study, monkeypatch):
     from itsdangerous import TimestampSigner
 

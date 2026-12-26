@@ -141,6 +141,27 @@ def compare_voices(data: Comparison):
         ]
 
 
+# Private synthesis accepts a current owner comparison. A specific revision
+# request still needs attention. Voter eligibility separately requires native approval.
+CHANGES_REQUESTED = """(not d.native_reviewed and exists (
+    select 1 from review_items i where i.kind='draft' and i.target=d.id
+    and i.revision=d.revision and i.decision='revise'
+))"""
+DRAFT_STATUS = f"""d.native_reviewed, {CHANGES_REQUESTED} as needs_changes,
+    (d.english_reviewed and trim(d.back_translation)<>'') as english_reviewed"""
+
+
+def check_translation(row, status):
+    if not row or not row["english_reviewed"]:
+        raise HTTPException(
+            status, "Approve the current English comparison in Languages."
+        )
+    if row["needs_changes"]:
+        raise HTTPException(
+            status, "A reviewer requested changes. Edit the wording in Languages."
+        )
+
+
 def create(data, source="studio", imported=None, *, db=None, comparison=None):
     if not data.live:
         raise HTTPException(422, "Studio only accepts confirmed live batches.")
@@ -198,21 +219,18 @@ def create(data, source="studio", imported=None, *, db=None, comparison=None):
         if data.draft_id:
             draft = store.execute(
                 db,
-                """select * from study_drafts where id=? and language=?
-              and english_reviewed and native_reviewed and back_translation<>''""",
+                f"""select d.revision,d.wording,{DRAFT_STATUS}
+                from study_drafts d where d.id=? and d.language=?""",
                 data.draft_id,
                 data.language,
             ).fetchone()
+            check_translation(draft, 422)
             if (
-                not draft
-                or (
-                    data.draft_revision is not None
-                    and data.draft_revision != draft["revision"]
-                )
-                or unicodedata.normalize("NFC", draft["wording"].strip()) != wording
-            ):
+                data.draft_revision is not None
+                and data.draft_revision != draft["revision"]
+            ) or unicodedata.normalize("NFC", draft["wording"].strip()) != wording:
                 raise HTTPException(
-                    422, "This translation needs current English and native approval."
+                    422, "This translation changed. Reopen it in Languages."
                 )
             revision = draft["revision"]
         elif store.execute(
@@ -327,9 +345,13 @@ def import_local():
     )
 
 
-SELECT = """select c.*,e.sentence,e.language,e.voice,e.is_mock,e.created_at,e.source,
- d.scene_id,d.line_order,d.speaker,d.draft_id,d.revision as draft_revision,d.pair_group,d.sentence_count,d.settings,r.flags,r.notes,r.reviewed from clips c join experiments e on c.experiment_id=e.id
- left join experiment_details d on d.experiment_id=e.id left join clip_reviews r on c.id=r.clip_id """
+SELECT = f"""select c.*,e.sentence,e.language,e.voice,e.is_mock,e.created_at,e.source,
+ x.scene_id,x.line_order,x.speaker,x.draft_id,x.revision as draft_revision,
+ x.pair_group,x.sentence_count,x.settings,r.flags,r.notes,r.reviewed,{DRAFT_STATUS}
+ from clips c join experiments e on c.experiment_id=e.id
+ left join experiment_details x on x.experiment_id=e.id
+ left join study_drafts d on d.id=x.draft_id and d.revision=x.revision and d.language=e.language
+ left join clip_reviews r on c.id=r.clip_id """
 
 
 def one(cid):
@@ -373,13 +395,8 @@ def generate(cid, paid):
         or r["source"] != "studio"
     ):
         raise HTTPException(403, "Live generation requires confirmation.")
-    if r["draft_id"] and not store.rows(
-        """select d.id from study_drafts d join experiment_details x
-            on d.id=x.draft_id and x.revision=d.revision
-            where x.experiment_id=? and d.english_reviewed and d.native_reviewed""",
-        r["experiment_id"],
-    ):
-        raise HTTPException(409, "This draft changed. Review its latest version first.")
+    if r["draft_id"]:
+        check_translation(r, 409)
     history = json.loads(r["history"])
     if history:
         wait = math.ceil(history[-1].get("retry_at", 0) - time.time())

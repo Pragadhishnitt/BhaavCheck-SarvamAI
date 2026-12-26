@@ -491,17 +491,14 @@ def phone_pilot(language: str):
 
 def studio_drafts(*, pending_only=False):
     """Derive the queue from current approvals and real batches, including older drafts."""
-    sql = """
+    sql = f"""
         select d.*, s.reference_text,
         exists (
             select 1 from experiment_details x join experiments e on e.id=x.experiment_id
             where x.draft_id=d.id and x.revision=d.revision and x.scene_id is null
             and not e.is_mock and e.source='studio'
         ) as has_batch,
-        (not d.native_reviewed and exists (
-            select 1 from review_items i where i.kind='draft' and i.target=d.id
-            and i.revision=d.revision and i.decision='revise'
-        )) as needs_changes
+        {studio.CHANGES_REQUESTED} as needs_changes
         from study_drafts d join study_sources s on s.id=d.group_id
     """
     if pending_only:

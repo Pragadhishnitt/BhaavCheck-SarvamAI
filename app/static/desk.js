@@ -95,9 +95,10 @@ function displayGroup(){
   for(const [key,val] of [['Original',group.original],['English reference',group.reference_text],['Target draft',text],['Back-translation',d.back_translation||'Stale · select this language above to retry']]){
    const col=node('div');col.append(node('b',key),typeof val==='string'?node('p',val):val);grid.append(col)
   }
-  const state=d.needs_changes?'Changes requested':d.native_reviewed?'Native approved':'Native review pending'
-  box.append(grid,node('p','English '+(d.english_reviewed?'approved':'pending')+' · '+state+
-   (d.pending_creation?' · In Library → Pending creation':'')))
+  const status=node('div','','tools')
+  status.append(node('span','English '+(d.english_reviewed?'approved':'pending')),creationQueue.reviewBadge(d))
+  if(d.pending_creation)status.append(node('small','In Library → Pending creation'))
+  box.append(grid,status)
   const save=button('Save changes',async()=>{
    await api('drafts/'+d.id,{value:text.value,revision:d.revision},'PUT');await refreshDesk()
   })

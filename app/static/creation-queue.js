@@ -63,6 +63,12 @@ const creationQueue=(()=>{
   $('#showPending').setAttribute('aria-pressed',String(pending))
   if(pending)renderList()
  }
+ function reviewBadge(d,unreviewed='Native review optional'){
+  const label=d.stale?'Version changed':d.needs_changes?'Changes requested':
+   d.native_reviewed?'✓ Reviewed by a native speaker':unreviewed
+  const style=d.stale||d.needs_changes?'waiting':d.native_reviewed?'verified':''
+  return node('span',label,'pill wordingReview '+style)
+ }
  function renderList(){
   list.replaceChildren()
   const q=search.value.trim().normalize('NFC').toLowerCase()
@@ -81,8 +87,7 @@ const creationQueue=(()=>{
    const card=node('article','','panel pendingCard'),copy=node('div'),labels=node('div','','tools')
    card.dataset.draft=d.id
    const name=node('b',language(d).name+' · v'+d.revision)
-   const state=d.needs_changes?'Changes requested':d.native_reviewed?'Native approved':'Native review pending'
-   labels.append(name,node('span',state,d.native_reviewed?'pill verified':'pill waiting'))
+   labels.append(name,reviewBadge(d))
    const wording=node('h3',d.wording)
    wording.lang=d.language
    copy.append(labels,wording,node('p',d.reference_text))
@@ -153,9 +158,10 @@ const creationQueue=(()=>{
   $('#sample').hidden=!!chosen||$('#language').value!=='ta-IN'
   if(!chosen)return
   $('#reviewTranslation').hidden=chosen.stale||chosen.native_reviewed||chosen.needs_changes
-  const state=chosen.stale?'Version changed':chosen.needs_changes?'Changes requested':
-   'English approved · '+(chosen.native_reviewed?'Native approved':'Native review pending')
-  $('#draftStatus').textContent=language(chosen).name+' · v'+chosen.revision+' · '+state
+  const label=language(chosen).name+' · v'+chosen.revision+(chosen.stale?'':' · English approved')
+  $('#draftStatus').replaceChildren(label+' ',reviewBadge(chosen))
+  if(!chosen.native_reviewed&&!chosen.stale&&!chosen.needs_changes)
+   $('#draftStatus').append(node('small','You can generate privately now. Native review is required for voting.'))
  }
  function clear(){
   chosen=null
@@ -184,7 +190,6 @@ const creationQueue=(()=>{
   if(!chosen)return ''
   if(chosen.stale)return 'The translation changed. Open Languages to review its current version.'
   if(chosen.needs_changes)return 'A reviewer requested changes. Edit the wording in Languages.'
-  if(!chosen.native_reviewed)return 'You can set up this batch now. Native approval is required before generation.'
   return ''
  }
  function created(params){
@@ -215,7 +220,7 @@ const creationQueue=(()=>{
   }finally{btn.disabled=false}
  }
  search.oninput=filter.onchange=()=>{highlight='';renderList()}
- return {open,selectPane,sync,configure,clear,blocker,created,byId,
+ return {open,selectPane,sync,configure,clear,blocker,created,byId,reviewBadge,
   get selected(){return chosen},
   get count(){return entries.length}}
 })()
