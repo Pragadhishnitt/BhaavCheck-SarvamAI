@@ -23,7 +23,19 @@ Set `SARVAM_API_KEY`, the private `TTS_MODEL` value and `MOCK_SARVAM=false` in `
 
 Enable `STUDIO_LIVE_TTS=true` and restart. Transcription has its own switch and stays off by default. You can add comma-separated Tamil speaker IDs with `STUDIO_EXTRA_VOICES`.
 
-Choose **Create** or **Reuse settings**, enter a sentence in the target script and select emotions and take count. Cancel at the credit confirmation to preview the request for free. If you confirm, keep the tab open until generation finishes. After an interruption, refresh the Library before retrying.
+For text you already have, open **Create** or **Reuse settings** and enter the sentence in the target script. For a translation, start in **Languages → Translate**. Compare the English back-translation with the reference, then select **Approve English comparison**. Open **Library → Pending creation** to configure the approved text. Approval alone spends no synthesis credits.
+
+You can generate a private audition while native review is pending. A request for changes blocks that revision. After editing, check the new back-translation and approve it again. A translated line needs native approval of its current wording before it can enter a ballot.
+
+| Voice plan | When to use it |
+| --- | --- |
+| **Single voice** | Audition pronunciation with one take before a larger batch. |
+| **Compare two voices** | Give both speakers the same text, emotions and take count. |
+| **Pairs by emotion** | Choose a different pair for each emotion. Compare the voices within each pair because changing speakers can also change how an emotion sounds. |
+
+Open **Preview speech requests** to check the tags and the 500-character limit, including tags. Two voices × five emotions × three takes means **30 synthesis calls** for one sentence. **Transcribe each take** adds up to 30 speech-to-text calls. Listen to flagged words before treating them as errors.
+
+**Review & generate** shows the cost confirmation. Cancel there to keep the preview free. After confirming, keep the tab open until generation finishes. If interrupted, refresh the Library before retrying any paid request.
 
 ### From the command line
 
