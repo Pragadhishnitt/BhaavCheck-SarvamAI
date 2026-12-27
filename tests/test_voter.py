@@ -172,7 +172,7 @@ def start(client, token="once"):
     return client.post("/api/join", json=dict(PROFILE, token=token))
 
 
-def passed(client, clock, correct=True):
+def passed(client, clock, correct=True, *, legacy=False):
     state = start(client).json()
     seen = set()
     for number in (1, 2):
@@ -185,7 +185,7 @@ def passed(client, clock, correct=True):
             "question",
             "number",
             "checks",
-        }
+        } | (set() if legacy else {"protocol"})
         assert state["number"] == number and state["checks"] == 2
         assert state["question"] not in seen
         seen.add(state["question"])
@@ -331,7 +331,7 @@ def test_session(study, attempts):
     data = passed(c, study)
     assert browser().get(data["audio"]).status_code == 409
     for i in range(12):
-        assert set(data) == {"stage", "number", "step", "audio", "total"}
+        assert set(data) == {"stage", "number", "step", "audio", "total", "protocol"}
         assert data["number"] == i + 1
         assert c.get("/api/state").json()["step"] == data["step"]
         body = dict(step=data["step"], emotion="unsure", wrong_word=True)
@@ -586,7 +586,7 @@ def test_fewest_votes_then_mix(study):
     ).is_success
     with b.transaction() as run:
         prev = run(
-            """select v.listener_id,e.sentence,c.intended_emotion from votes v join clips c
+            """select v.listener_id,e.sentence,c.intended_emotion,c.experiment_id from votes v join clips c
           on v.clip_id=c.id join experiments e on e.id=c.experiment_id"""
         ).fetchone()
         same = dict(
@@ -599,6 +599,10 @@ def test_fewest_votes_then_mix(study):
         other = dict(same, id="other", sentence="new sentence")
         assert v.choose(run, prev["listener_id"], [same, other]) == "other"
         assert v.choose(run, prev["listener_id"], [same, dict(other, n=1)]) == "same"
+        take = dict(same, experiment_id=prev["experiment_id"])
+        different_voice = dict(take, id="voice", experiment_id="other-batch", n=3)
+        assert v.choose(run, prev["listener_id"], [take, different_voice],
+                        diverse=True, avoid_takes=True) == "voice"
         alternative = dict(same, id="different", intended_emotion="neutral")
         assert v.choose(run, prev["listener_id"], [same, alternative], diverse=True) == "different"
         assert v.choose(run, prev["listener_id"], [same, alternative, dict(other, n=1)], diverse=True) == "other"
@@ -621,7 +625,7 @@ def test_scene_pool_separation(study, monkeypatch):
                 i + 1,
             )
     c = browser()
-    data = passed(c, study)
+    data = passed(c, study, legacy=True)
     assert data["total"] == 2 and "scene" not in data
     assert all(
         "scene" not in name and "public" not in name for name in c.cookies.keys()
@@ -700,6 +704,7 @@ def test_review_to_release_to_findings(study, monkeypatch, request, per_listener
     monkeypatch.setattr(store, "connection", isolated)
     monkeypatch.setattr(store, "execute", lambda run, sql, *args: run(sql, *args))
     monkeypatch.setattr(store, "REMOTE", True)
+    monkeypatch.delenv("ML_OWNER_ROUND", raising=False)
     upload = Mock()
     monkeypatch.setattr(store, "put", upload)
     monkeypatch.setenv("ML_RELEASE", "public")
@@ -849,6 +854,7 @@ def test_format_validation_and_private_responses(study):
         assignments = json.loads(
             run("select choices from listeners").fetchone()["choices"]
         )
+        assert assignments[0].pop("protocol") == 2
         assert all(set(item) == {"pick", "step"} for item in assignments)
 
 
@@ -1300,3 +1306,50 @@ def test_managed_pause_blocks_public_activity_and_preserves_progress(study, monk
         run("update study_publications set round_digest=?", "0" * 64)
     assert client.get(state_url).status_code == 403
     assert client.get(state_url, headers={"x-pilot": "k" * 32}).status_code == 403
+
+
+@pytest.mark.parametrize("duration,wait", [(12, 1), (1.5, 0.75)])
+def test_answer_during_playback(study, monkeypatch, duration, wait):
+    client = browser()
+    state = passed(client, study)
+    assert state["protocol"] == 2
+    monkeypatch.setattr(b, "recording", lambda _: (b"audio", duration))
+    assert client.get(state["audio"]).is_success
+    body = dict(step=state["step"], emotion="happy")
+    study[0] += wait - 0.1
+    assert client.post("/api/vote", json=body).status_code == 425
+    study[0] += 0.11
+    assert client.post("/api/vote", json=body).json()["number"] == 2
+    assert client.post("/api/vote", json=body).status_code == 409
+
+
+def test_old_listener_resumes_original_assignment_and_timing(study, monkeypatch):
+    client = browser()
+    first = passed(client, study)
+    with b.transaction() as run:
+        before = run("select choices,current_clip from listeners").fetchone()
+        old = json.loads(before["choices"])
+        old[0].pop("protocol")
+        run("update listeners set choices=?", json.dumps(old))
+    state = client.get("/api/state").json()
+    assert "protocol" not in state and state["step"] == first["step"]
+    assert client.get(state["audio"]).is_success
+    study[0] += 1.1
+    body = dict(step=state["step"], emotion="neutral")
+    assert client.post("/api/vote", json=body).status_code == 425
+    study[0] += 1
+    spy = Mock(wraps=v.choose)
+    monkeypatch.setattr(v, "choose", spy)
+    assert client.post("/api/vote", json=body).json()["number"] == 2
+    assert spy.call_args.kwargs["diverse"] is False
+    with b.transaction() as run:
+        assert run("select clip_id from votes").fetchone()["clip_id"] == before["current_clip"]
+
+
+def test_check_still_requires_full_listen(study):
+    client = browser()
+    state = start(client).json()
+    assert client.get(state["audio"]).is_success
+    study[0] += 1.1
+    body = dict(step=state["step"], response=check_answer(state))
+    assert client.post("/api/check", json=body).status_code == 425

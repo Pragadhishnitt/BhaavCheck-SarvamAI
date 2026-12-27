@@ -73,11 +73,27 @@ function draw() {
   }
 }
 
+let autoplay = true, canSubmit = false;
+const auto = $('#autoplay');
+auto.onchange = () => { autoplay = auto.checked; };
+function earlyVote() {
+  return state?.protocol === 2 && state.stage === 'vote';
+}
+
 async function loadAudio(data) {
   const blob = await request(data.audio);
+  if (data !== state) return;
   audioURL = URL.createObjectURL(blob);
   player.src = audioURL;
   player.load();
+  if (data.protocol === 2 && autoplay && !document.hidden) {
+    player.play().catch(() => {
+      if (state !== data || !player.paused || player.error) return;
+      play.disabled = false;
+      play.ariaLabel = 'Play';
+      $('#hint').textContent = 'Tap play to listen';
+    });
+  }
   try {
     const currentURL=audioURL;
     const decoded = await new OfflineAudioContext(1,1,24000).decodeAudioData(await blob.arrayBuffer());
@@ -107,24 +123,39 @@ player.onpause = () => {
   play.ariaLabel = $('#hint').textContent = 'Resume';
 };
 player.oncanplay = () => {
-  if (state.stage === "vote" && player.duration >= 10) {
+  if (!earlyVote() && state.stage === "vote" && player.duration >= 10) {
     $("#answers legend").textContent = "What emotion do you hear at the END?";
   }
   if (play.disabled) {
     play.disabled = false;
-    play.ariaLabel = $('#hint').textContent = 'Play';
+    play.ariaLabel = $('#hint').textContent = player.paused ? 'Play' : 'Pause';
   }
 };
 player.onerror = () => warn('Could not play audio. Refresh to retry this clip.');
-player.ontimeupdate = draw;
+player.onplaying = () => {
+  if (earlyVote() && player.currentSrc === audioURL) {
+    $('#answers').disabled = $('#flags').disabled = false;
+  }
+};
+player.ontimeupdate = () => {
+  draw();
+  if (earlyVote() && player.currentSrc === audioURL && !canSubmit &&
+      player.currentTime >= Math.min(1, player.duration / 2)) {
+    canSubmit = true;
+    updateNext();
+  }
+};
 player.onended = () => {
+  if (player.currentSrc !== audioURL || !player.ended) return;
+  canSubmit = true;
   $('#answers').disabled = $('#flags').disabled = false;
+  updateNext();
   play.ariaLabel = $('#hint').textContent = 'Replay';
   draw();
 };
 function updateNext() {
   const answer = round.elements.answer;
-  next.disabled = busy || $('#answers').disabled || !answer?.value ||
+  next.disabled = busy || !canSubmit || $('#answers').disabled || !answer?.value ||
     (state.stage === 'check' && !answer.validity.valid);
 }
 round.oninput = round.onchange = updateNext;
@@ -154,7 +185,13 @@ function finish() {
 async function show(data) {
   state = data;
   player.pause();
-  if (audioURL) URL.revokeObjectURL(audioURL);
+  canSubmit = false;
+  if (audioURL) {
+    player.removeAttribute('src');
+    player.load();
+    URL.revokeObjectURL(audioURL);
+    audioURL = null;
+  }
   notice.hidden = join.hidden = round.hidden = $('#message').hidden = true;
   window.scrollTo(0,0);
   $('#finish').hidden = true;
@@ -173,6 +210,9 @@ async function show(data) {
   const check = data.stage === 'check';
   $('#credit').hidden = !check || data.credit !== 'fleurs';
   round.reset();
+  auto.checked = autoplay;
+  $('#playbackOptions').hidden = data.protocol !== 2;
+  $('#listeningTip').textContent = check ? 'Listen to the full check.' : 'Answer as soon as you know.';
   round.hidden = false;
   $('#number').textContent = check ? 'Check ' + data.number + ' of ' + data.checks : 'Clip ' + data.number + ' of ' + data.total;
   $('progress').hidden = check;
@@ -237,6 +277,7 @@ async function submit(body) {
   busy = true;
   next.disabled = $('#join button').disabled = true;
   const step = state.step;
+  if (earlyVote()) player.pause();
   try { await show(await request('/api/' + state.stage, body)); }
   catch (error) {
     if (!error.status || error.status === 409 || error.status >= 500) {

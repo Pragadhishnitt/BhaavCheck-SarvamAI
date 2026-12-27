@@ -221,7 +221,7 @@ def candidates(run, study, sid, cohort):
     owner = b.owner_round(study)
     marks = ",".join("?" for _ in study.clips)
     return run(
-        f"""select c.id,c.intended_emotion,e.sentence,c.duration,
+        f"""select c.id,c.intended_emotion,e.sentence,c.duration,c.experiment_id,
         (select count(*) from votes v join listeners l on l.id=v.listener_id
          where v.clip_id=c.id and l.cohort=? and l.quality_status='cleared'
          and l.passed_check and l.completed_at is not null) as n
@@ -262,10 +262,10 @@ def candidates(run, study, sid, cohort):
     ).fetchall()
 
 
-def choose(run, sid, rows, *, diverse=False):
+def choose(run, sid, rows, *, diverse=False, avoid_takes=False):
     # Draw from the least-exposed tier. Balance labels and wording within that tier.
     prior = run(
-        """select e.sentence,c.intended_emotion,c.duration from votes v
+        """select e.sentence,c.intended_emotion,c.duration,c.experiment_id from votes v
       join clips c on c.id=v.clip_id join experiments e on e.id=c.experiment_id
       where listener_id=? order by v.created_at""",
         sid,
@@ -276,12 +276,15 @@ def choose(run, sid, rows, *, diverse=False):
 
     pairs = Counter((x["sentence"], x["intended_emotion"]) for x in prior)
 
+    batches = {(x["experiment_id"], x["intended_emotion"]) for x in prior}
+
     def rank(c):
         # SQL randomizes ties. In the new rounds exhaust fresh wordings and
         # performances before replaying a different take of the same prompt.
         if diverse:
             return (
                 pairs[c["sentence"], c["intended_emotion"]],
+                avoid_takes and (c["experiment_id"], c["intended_emotion"]) in batches,
                 texts[c["sentence"]],
                 bool(prior and prior[-1]["sentence"] == c["sentence"]),
                 c["n"],
@@ -332,6 +335,16 @@ def count(run, sid):
     ]
 
 
+def whole_clip_session(row):
+    # The protocol is fixed at join. Older sessions have no marker, even
+    # when resumed on a new deployment. Keep the signed cohort unchanged.
+    return json.loads(row["choices"])[0].get("protocol") == 2
+
+
+def vote_wait(duration):
+    return min(1.0, duration / 2)
+
+
 def current_check(row, study):
     assigned = json.loads(row["choices"])
     for index, item in enumerate(assigned):
@@ -354,6 +367,8 @@ def view(run, ctx):
         return dict(stage="done")
     ticket = b.signing("audio").dumps([b.fingerprint(sid), row["step"]])
     common = dict(step=row["step"], audio="/api/audio/" + ticket, total=study.size)
+    if whole_clip_session(row):
+        common["protocol"] = 2
     if not row["passed_check"]:
         index, item, assigned = current_check(row, study)
         return dict(
@@ -402,6 +417,8 @@ def join(data: Join, ctx=Depends(context)):
     b.verify(data.token)
     sid, cohort, study = ctx
     assigned = study.draw_checks()
+    if not study.scene:
+        assigned[0]["protocol"] = 2
     with b.transaction() as run:
         available(run, ctx)
         if not run(
@@ -480,12 +497,18 @@ def advance(data, ctx, request):
         if bool(row["passed_check"]) != isinstance(data, Vote):
             raise HTTPException(409, STALE)
         now = time()
+        whole_clip = whole_clip_session(row)
+        early_vote = whole_clip and isinstance(data, Vote)
+        duration = row["duration"]
         if (
-            row["delivered_at"] is None
-            or now - row["delivered_at"] < row["duration"] * 0.95
+            row["delivered_at"] is None or not duration
+            or now - row["delivered_at"] < (
+                vote_wait(duration) if early_vote else duration * 0.95
+            )
         ):
             run("update listeners set early_attempts=early_attempts+1 where id=?", sid)
-            return JSONResponse({"detail": "Listen to the full recording first."}, 425)
+            detail = "Listen a little longer before submitting." if early_vote else "Listen to the full recording first."
+            return JSONResponse({"detail": detail}, 425)
         if isinstance(data, Check):
             index, item, assigned = current_check(row, study)
             try:
@@ -540,7 +563,11 @@ def advance(data, ctx, request):
         run(
             """update listeners set passed_check=true,current_clip=?,step=?,
             delivered_at=null,duration=null where id=?""",
-            choose(run, sid, clips, diverse=not study.scene and study.language in ("te", "ml", "kn")),
+            choose(
+                run, sid, clips,
+                diverse=not study.scene and (whole_clip or study.language in ("te", "ml", "kn")),
+                avoid_takes=whole_clip,
+            ),
             uuid4().hex,
             sid,
         )

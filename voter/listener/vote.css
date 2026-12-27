@@ -124,3 +124,7 @@ body:has(#round:not([hidden])) .switchLanguage,body:has(#finish:not([hidden])) .
 #anotherLanguage{display:inline-flex;align-items:center;gap:12px;border-radius:28px;padding:13px 20px;background:var(--ink);color:white;text-decoration:none;font-size:15px;font-weight:660;min-height:48px}
 #anotherLanguage:hover{background:#393956}
 #anotherLanguage:focus-visible{outline:3px solid var(--orange);outline-offset:3px}
+
+#playbackOptions{font-size:14px;color:var(--muted);line-height:1.35}
+#playbackOptions .line{flex:none;font-size:14px;font-weight:600;color:var(--ink)}
+#playbackOptions:not([hidden])+.player{margin-top:4px;margin-bottom:16px}
