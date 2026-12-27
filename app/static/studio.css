@@ -56,6 +56,7 @@ dialog::backdrop{background:#191b335c}
 #libraryList{min-width:0}
 #refresh{font-size:21px}
 #search{margin:10px 0}
+#recordingLanguage{margin-bottom:8px}
 .filters{gap:8px}
 .filters select{font-size:13px;padding:9px}
 #batches{margin-top:18px;max-height:60vh;overflow:auto}
@@ -126,7 +127,9 @@ nav button{flex:1;padding:10px 6px}
 .batch{flex:0 0 225px;padding:10px}
 .batch strong{margin:4px 0}
 #libraryList{display:grid;grid-template-columns:1fr 1fr;column-gap:6px}
-#libraryList>.between,#batches{grid-column:1/-1}
+#libraryList>.between,#batches,.filters{grid-column:1/-1}
+#recordingLanguage{margin:0;font-size:13px;padding:9px}
+#libraryList{row-gap:6px}
 #search,.filters select{margin:0;font-size:12px;padding:9px 4px}
 .filters{gap:4px}
 #libraryList h2{font-size:16px}

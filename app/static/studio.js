@@ -74,6 +74,14 @@ function groups(list){
  return map
 }
 function counts(){
+ const picker=$('#recordingLanguage'),current=picker.value
+ const available=new Set(clips.map(c=>c.language))
+ const name=code=>data.languages[code]?.name||code
+ picker.replaceChildren(new Option('All languages',''))
+ for(const code of [...available].sort((a,b)=>name(a).localeCompare(name(b)))){
+  picker.add(new Option(name(code),code))
+ }
+ if(available.has(current))picker.value=current
  $('#stats').textContent=quantity(groups(clips).size,'experiment')+' · '+quantity(clips.filter(c=>c.status==='ready').length,'recording')+' · '+clips.filter(c=>issues(c).length).length+' flagged'
  $('#count').textContent=clips.filter(pending).length
  const scope=$('#scope'),prev=scope.value
@@ -263,7 +271,9 @@ function render(keepPlaying=false){
   for(const track of document.querySelectorAll('#experiment .track[data-clip]'))old.set(track.dataset.clip,track)
  }else stop()
  const filter=$('#state').value,query=$('#search').value.trim().toLowerCase()
+ const language=$('#recordingLanguage').value
  const results=clips.filter(c=>
+  (!language||c.language===language)&&
   (c.sentence+' '+c.voice+' '+c.intended_emotion+' '+(c.request_id||'')).toLowerCase().includes(query)&&
   (!$('#emotion').value||c.intended_emotion===$('#emotion').value)&&
   (!filter||({Long:isLong(c),Flagged:issues(c).length,Pending:pending(c),Reviewed:c.reviewed,Inactive:!c.active,Failed:c.status==='failed',Queued:c.status==='queued'})[filter]))
@@ -356,11 +366,12 @@ function render(keepPlaying=false){
  }))
  panel.append(foot)
 }
+const recordingFilters=['#search','#recordingLanguage','#emotion','#state']
 function resetFilters(){
- for(const id of ['#search','#emotion','#state'])$(id).value=''
+ for(const id of recordingFilters)$(id).value=''
  emotion=''
 }
-for(const id of ['#search','#emotion','#state'])$(id).oninput=()=>{emotion='';render()}
+for(const id of recordingFilters)$(id).oninput=()=>{emotion='';render()}
 for(const e of [...emotions,'confused','lust','whisper','shout'])$('#emotion').add(new Option(title(e),e))
 $('#emotion').prepend(new Option('Emotion','',true,true))
 
