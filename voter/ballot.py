@@ -11,9 +11,10 @@ import io
 import os
 import wave
 from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from ipaddress import ip_address, ip_network
-from time import time
+from time import time, perf_counter
 
 import httpx
 from fastapi import HTTPException
@@ -322,18 +323,15 @@ def limit(request, sid, action, lang=None):
                 raise HTTPException(
                     429, "Please wait five minutes before joining again."
                 )
-        for scope, maximum in [(network, shared), (sid, cap)]:
-            key = fingerprint(f"{action}/{scope}/{int(now // 300)}")
-            hits = run(
-                """insert into ballot_limits values(?,?,1) on conflict(bucket)
-                do update set hits=ballot_limits.hits+1 returning hits""",
-                key,
-                now + 300,
-            ).fetchone()
-            if hits["hits"] > maximum:
-                raise HTTPException(
-                    429, "Please take a break and retry in five minutes."
-                )
+        keys = [fingerprint(f"{action}/{scope}/{int(now // 300)}") for scope in (network, sid)]
+        limits = dict(zip(keys, (shared, cap)))
+        counts = run(
+            """insert into ballot_limits values(?,?,1),(?,?,1) on conflict(bucket)
+            do update set hits=ballot_limits.hits+1 returning bucket,hits""",
+            keys[0], now + 300, keys[1], now + 300,
+        ).fetchall()
+        if any(row["hits"] > limits[row["bucket"]] for row in counts):
+            raise HTTPException(429, "Please take a break and retry in five minutes.")
 
 
 def verify(token):
@@ -352,6 +350,21 @@ def verify(token):
         or data.get("action") != "join"
     ):
         raise HTTPException(403, "Please complete a new verification.")
+
+
+# A fresh dict per request, propagated to FastAPI's worker threads.
+timings = ContextVar("timings", default=None)
+
+
+@contextmanager
+def measure(stage):
+    metrics = timings.get()
+    started = perf_counter()
+    try:
+        yield
+    finally:
+        if metrics is not None:
+            metrics[stage] = metrics.get(stage, 0) + (perf_counter() - started) * 1000
 
 
 @lru_cache(maxsize=1)
@@ -377,19 +390,23 @@ def recording(identifier):
     path = root + "/storage/v1"
     bucket = "bhaavcheck-private"
     client = storage_client()
-    info = client.get(f"{path}/bucket/{bucket}", headers=headers).raise_for_status().json()
-    if info.get("public") is not False:
+    if not re.fullmatch(r"[0-9a-f]{32}", identifier):
         raise ValueError
-    object_path = f"/object/sign/{bucket}/{identifier}.wav"
-    signed = (
-        client.post(path + object_path, json={"expiresIn": 60}, headers=headers)
-        .raise_for_status()
-        .json()
-    )
-    url = signed["signedURL"]
-    if not url.startswith(object_path + "?"):
-        raise ValueError
-    raw = client.get(path + url).raise_for_status().content
+    with measure("bucket"):
+        info = client.get(f"{path}/bucket/{bucket}", headers=headers).raise_for_status().json()
+        if info.get("public") is not False:
+            raise ValueError
+    # The authenticated object endpoint keeps credentials on the server and
+    # eliminates a signing request. Never follow a redirect with these headers.
+    with measure("download"):
+        raw = client.get(
+            f"{path}/object/{bucket}/{identifier}.wav", headers=headers, follow_redirects=False
+        ).raise_for_status().content
+    with measure("pcm"):
+        return repack(raw)
+
+
+def repack(raw):
     if len(raw) > 4_000_000:
         raise ValueError
     output = io.BytesIO()

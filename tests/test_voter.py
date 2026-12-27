@@ -403,25 +403,24 @@ def test_private_audio(monkeypatch):
     session.get.return_value.raise_for_status.return_value.content = (
         raw.getvalue() + b"private metadata"
     )
-    path = "/object/sign/bhaavcheck-private/" + CHECK + ".wav?token=test"
-    session.post.return_value.raise_for_status.return_value.json.return_value = {
-        "signedURL": path
-    }
     try:
         assert b.recording(CHECK) == (raw.getvalue(), 1)
         assert b.recording(CHECK) == (raw.getvalue(), 1)
-        assert client.call_count == 1 and session.post.call_count == 2
-        assert "headers" not in session.get.call_args.kwargs
+        assert client.call_count == 1 and session.get.call_count == 4
+        session.post.assert_not_called()
+        assert session.get.call_args.args[0] == (
+            "https://example.supabase.co/storage/v1/object/bhaavcheck-private/" + CHECK + ".wav"
+        )
+        assert session.get.call_args.kwargs == {"headers": {"apikey": "test"}, "follow_redirects": False}
         session.get.return_value.raise_for_status.return_value.json.return_value = {"public": True}
         with pytest.raises(ValueError):
             b.recording(CHECK)
-        assert session.post.call_count == 2
+        assert session.get.call_count == 5
+        with pytest.raises(ValueError):
+            b.recording("invalid")
+        assert session.get.call_count == 5
     finally:
         b.storage_client.cache_clear()
-    assert session.post.call_args.kwargs["json"] == {"expiresIn": 60}
-    assert (
-        session.get.call_args_list[3].args[0] == "https://example.supabase.co/storage/v1" + path
-    )
 
 
 def test_private_translation_requires_current_native_approval_to_vote(study):
