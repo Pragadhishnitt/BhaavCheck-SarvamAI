@@ -101,9 +101,18 @@ In **Scenes**, edit dialogue manually or request speaker suggestions. Shorter ro
 Local storage uses ignored files under `experiments/studio/`. The hosted backend uses a **separate** library. No automatic data migration occurs.
 
 1. Use a dedicated Supabase project. Set `DATABASE_URL` to its PostgreSQL connection URI with schema privileges, `SUPABASE_URL` to the project root, and `SUPABASE_SERVICE_KEY` to the server-side credential. Keep these out of Git. The service key alone cannot run SQL.
-2. Set `STUDIO_BACKEND=supabase` and leave both live switches false. Run `python -m app.store` once to apply the repeatable schema and provision/check the private bucket. Restart the server. The schema uses row-level security without public policies. Use a database role with server-side table access.
-3. Verify that the hosted library opens. No data is seeded. Only the server uses the signed audio links, which expire after 60 seconds. Local live import is disabled on this backend.
-4. Set `STUDIO_BACKEND=local` and restart to return to the local library. For future HTTPS use set `COOKIE_SECURE=true`. The owner lab is still local-only, including its unauthenticated reveal route. Do not publish this server.
+2. Set `STUDIO_BACKEND=supabase` and keep paid features disabled during setup. On a fresh project, run `python -m app.store` from the repository root. It applies [001 · Studio](../migrations/001_studio.sql) and creates or checks the private audio bucket. The success message covers only this first step.
+3. In the Supabase SQL editor, apply the remaining migrations in order. For an existing project, check which migrations are already present and apply only the missing ones.
+
+   | Migration | What it adds |
+   | --- | --- |
+   | [002 · Voting](../migrations/002_voting.sql) | Listener sessions, votes and rate limits |
+   | [003 · Research](../migrations/003_research.sql) | Translations, review assignments, scenes, request tracking and saved selections |
+   | [004 · Listening reviews](../migrations/004_listening_reviews.sql) | Human recording banks, invitations and reviewer answers |
+   | [005 · Publication](../migrations/005_publication.sql) | Availability and version checks for published rounds |
+
+4. Restart Studio. Open **Library**, **Languages → Listening checks** and **Languages → Prepare pilot** to verify that the corresponding tables load. A new project starts empty. The migrations enable row-level security. Configure access for the server roles separately and keep the bucket private.
+5. To return to the local library, set `STUDIO_BACKEND=local` and restart. Local live import is disabled while using Supabase. The owner lab includes an unauthenticated reveal route, so keep the owner server on loopback.
 
 ## Troubleshooting
 
