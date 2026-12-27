@@ -15,6 +15,9 @@ async function request(path, body) {
   // A public share link must never inherit an earlier private test in this tab.
   const headers = {'X-Pilot': entry === lang ? sessionStorage.getItem('pilot:'+lang) || '' : ''};
   if (body) headers['Content-Type'] = 'application/json';
+  if (body && state?.protocol === 2 && (path === '/api/vote' || path === '/api/check')) {
+    headers['X-Playback'] = 'inline';
+  }
   const response = await fetch(path + '?lang=' + encodeURIComponent(entry), {
     headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body),
     signal: AbortSignal.timeout?.(25000)
@@ -24,7 +27,14 @@ async function request(path, body) {
     error.status = response.status;
     throw error;
   }
-  return path.startsWith('/api/audio/') ? response.blob() : response.json();
+  if (path.startsWith('/api/audio/')) return response.blob();
+  const metadata = response.headers.get('X-Ballot-State');
+  if (metadata) {
+    const assigned = JSON.parse(metadata);
+    assigned.recording = await response.blob();
+    return assigned;
+  }
+  return response.json();
 }
 
 function message(title, text, retry = false) {
@@ -81,7 +91,8 @@ function earlyVote() {
 }
 
 async function loadAudio(data) {
-  const blob = await request(data.audio);
+  const blob = data.recording || await request(data.audio);
+  delete data.recording;
   if (data !== state) return;
   audioURL = URL.createObjectURL(blob);
   player.src = audioURL;
@@ -94,8 +105,12 @@ async function loadAudio(data) {
       $('#hint').textContent = 'Tap play to listen';
     });
   }
+  // Waveform decoding should never hold up playback or the next submission.
+  drawWaveform(blob, audioURL);
+}
+
+async function drawWaveform(blob, currentURL) {
   try {
-    const currentURL=audioURL;
     const decoded = await new OfflineAudioContext(1,1,24000).decodeAudioData(await blob.arrayBuffer());
     if(currentURL!==audioURL)return;
     const pcm = decoded.getChannelData(0);
@@ -277,7 +292,11 @@ async function submit(body) {
   busy = true;
   next.disabled = $('#join button').disabled = true;
   const step = state.step;
-  if (earlyVote()) player.pause();
+  const originalText = next.textContent;
+  if (earlyVote()) {
+    player.pause();
+    next.textContent = state.number === state.total ? 'Saving…' : 'Loading next clip…';
+  }
   try { await show(await request('/api/' + state.stage, body)); }
   catch (error) {
     if (!error.status || error.status === 409 || error.status >= 500) {
@@ -291,6 +310,7 @@ async function submit(body) {
     if (state.stage === 'join') turnstile.reset(challenge);
   } finally {
     busy = false;
+    if (state.step === step) next.textContent = originalText;
     if (!round.hidden) updateNext();
   }
 }

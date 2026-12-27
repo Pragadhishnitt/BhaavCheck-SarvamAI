@@ -16,7 +16,7 @@ async function run(){
  try {
   const p=await browser.newPage({viewport:{width:360,height:740},isMobile:true,hasTouch:true})
   p.setDefaultTimeout(6000)
-  const errors=[], votes=[]
+  const errors=[], votes=[], fetches=[]
   p.on('pageerror',e=>errors.push(e.name))
   let data={stage:'vote',protocol:2,step:'one',number:1,total:15,audio:'/api/audio/one'}
   await p.route('**/*',r=>{
@@ -25,10 +25,13 @@ async function run(){
    if(path==='/vote')return r.fulfill({path:'voter/listener/index.html'})
    if(path.startsWith('/listen/'))return r.fulfill({path:'voter/listener/'+path.split('/').at(-1)})
    if(path==='/api/state')return r.fulfill({json:data})
+   if(path.startsWith('/api/audio/'))fetches.push(path)
    if(path.startsWith('/api/audio/'))return r.fulfill({contentType:'audio/wav',body:wav(data.stage==='check'?1:12)})
    if(path==='/api/vote'){
+    if(req.headers()['x-playback']!=='inline')errors.push('missing opt-in')
     votes.push(req.postDataJSON())
     data={...data,number:data.number+1,step:String(data.number+1),audio:'/api/audio/'+(data.number+1)}
+    if(data.number===2)return r.fulfill({headers:{'X-Ballot-State':JSON.stringify(data)},contentType:'audio/wav',body:wav(12)})
     return r.fulfill({json:data})
    }
    return r.abort()
@@ -44,6 +47,7 @@ async function run(){
   await p.click('#next')
   await p.getByText('Clip 2 of 15').waitFor()
   await playing()
+  assert.deepEqual(fetches,['/api/audio/one'])
   assert.equal(votes.length,1)
   assert.equal(votes[0].emotion,'happy')
   await p.uncheck('#autoplay')
@@ -51,6 +55,7 @@ async function run(){
   await p.click('#next')
   await p.getByText('Clip 3 of 15').waitFor()
   await p.waitForSelector('#play:enabled')
+  assert.deepEqual(fetches,['/api/audio/one','/api/audio/3'])
   assert(await p.evaluate(()=>document.querySelector('audio').paused))
   assert(await p.locator('#answers').evaluate(e=>e.disabled))
   await p.click('#play')
