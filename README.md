@@ -4,11 +4,10 @@
 
 <h1 align="center">BhaavCheck</h1>
 <p align="center"><strong>Can you hear the feeling in an AI voice?</strong><br>
-Same words, same voice, different performances. Which emotion comes through?</p>
+Listen to a voice without seeing the intended emotion. What do you hear?</p>
 
 <p align="center">
   <a href="https://bhaavcheck-voting.vercel.app/languages"><strong>🎧 Start listening</strong></a> &nbsp; · &nbsp;
-  <a href="https://bhaavcheck-voting.vercel.app/vote?lang=ta">Tamil round</a> &nbsp; · &nbsp;
   <a href="#local-setup">Local setup</a> &nbsp; · &nbsp;
   <a href="docs/studio.md">Studio guide</a>
 </p>
@@ -19,11 +18,14 @@ BhaavCheck tests how well Sarvam’s text-to-speech model conveys emotion. Liste
 
 ## Try a round
 
+[English](https://bhaavcheck-voting.vercel.app/vote?lang=v7cs4r) · [Hindi](https://bhaavcheck-voting.vercel.app/vote?lang=h8q5wn) · [Tamil](https://bhaavcheck-voting.vercel.app/vote?lang=m7k4px)
+
+Each of these rounds has two listening checks followed by 15 different recordings. You may hear the same words more than once, spoken in different ways.
 1. **[Choose a language](https://bhaavcheck-voting.vercel.app/languages)** you understand well. Headphones help. You won’t need an account or a microphone.
 2. **Listen to two human recordings.** Enter the number or time you hear in each one.
 3. **Vote by ear.** Play each AI take to the end, replay if needed, then choose an emotion or **Can’t tell**. You can also flag a robotic sound or a wrong word.
 
-Tamil is the first study. Each language opens after fluent review and a phone pilot. If a round is closed, check the language list for other available rounds.
+Know another language? Select **Try another language** after your last vote. Each new round has its own listening checks. If you helped prepare or review a language, please skip its public round.
 
 ## What the votes tell us
 
