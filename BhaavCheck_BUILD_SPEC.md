@@ -6,6 +6,8 @@ This document records the original build plan and later milestone decisions. Som
 
 [Data model](#6-data-model) · [Security and quality](#10-security-and-quality) · [Milestones](#11-milestones) · [Owner workflow](#16-owner-studio-workflow-update)
 
+> **Historical design.** Later releases changed the sample size, selection order, playback timing and audio delivery. See [current voting behavior](docs/voting.md) and [operator instructions](docs/studio.md) before using the original milestones as a checklist.
+
 ## 1. Context and goal
 Solo entry for the Sarvam Year-End Hackathon, Beta Testers track. Submission closes at midnight IST at the end of 29 Dec 2026.
 

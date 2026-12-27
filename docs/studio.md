@@ -2,11 +2,13 @@
 
 # Studio guide
 
-[Local setup](../README.md#local-setup) · [Generate speech](#generate-real-speech) · [Prepare a pilot](#prepare-a-pilot) · [Results](#read-the-results) · [Storage](#use-supabase-storage)
+[Local setup](../README.md#local-setup) · [Generate speech](#generate-real-speech) · [Prepare a pilot](#prepare-a-pilot) · [Voting walkthrough](voting.md) · [Results](#read-the-results) · [Storage](#use-supabase-storage)
 
 Open the [local Studio](http://127.0.0.1:8765/admin) and sign in. The Library groups real recordings by experiment, including the latest local live CLI batch when using local storage.
 
 ## Review a batch
+
+In **Library → Recordings**, open **All languages** to filter by the language of the text. A Malayalam recording using a Hindi voice appears under Malayalam. The menu lists languages present in the Library. Combine it with search, emotion and status. Refreshing the list keeps your selection if that language is still present. **Pending creation** has its own filter.
 
 1. In **Library**, select an experiment and an emotion. Choose **Play all** to compare performances. Click the waveform to seek.
 2. Open **Review** for the next active, unreviewed take. Flag wording or pronunciation problems separately from weak emotion. A flat performance can be useful evidence.
@@ -57,6 +59,18 @@ Resume skips successful takes. Transient errors may cause up to three requests p
 
 Use **Languages** to review translations and English back-translations with a fluent speaker. Check pronunciation and run a phone pilot before opening each language.
 
+### Which approval do I need?
+
+| Decision | What it establishes |
+| --- | --- |
+| Owner audio review | The owner assessed a take or marked it reviewed. A reviewed, active direct entry can be considered for a private test. |
+| Native wording or audio review | A fluent reviewer assessed the assigned revision or recording. Editing a translation reopens its checks. |
+| Listening-check verification | A fluent reviewer checked the separate human comprehension material. This says nothing about the quality of generated clips. |
+| Save private selection | Stores the pool, checks and draw size. Phone access still needs a configured invitation and a compatible hosted service. |
+| Public release | A separate authorization and deployment makes the registered selection available to eligible listeners. |
+
+For a language with verified hosted checks, choose **Use the four verified hosted listening checks** when preparing the round. Reuse the reviewed recordings. For an already published language, use its **Test on phone** button. Its selection is locked.
+
 ### Record listening checks
 
 In the local owner Studio, open **Languages → Prepare pilot** and select the language. Load a private question sheet or enter the lines and questions manually. Include a whole number or clock time as the private answer. Use **Record**, **Stop** and playback on each card. Retake a line as needed. The browser creates a mono PCM WAV and stops at 30 seconds. Existing WAV uploads still work. Voters and invited reviewers never need microphone access.
@@ -79,7 +93,7 @@ Open **Languages → Prepare pilot**. A private selection stores the recordings 
 | **Resume** | Rechecks eligibility and reopens the same link with the same recordings. Listeners with a valid session can refresh to continue. |
 | **Refresh status** | Reloads the round status and private pilot counts. Use it if another tab changed the round. |
 
-For a phone test, complete both checks, replay a clip and refresh mid-round to check that your progress survives. Finish and verify the private pilot count. **Try another language** returns to the public picker. To test a second language privately, open its own **Test on phone** invitation in Studio.
+For a phone test, complete both checks, try autoplay on and off, submit an emotion before the clip ends, replay another clip and refresh mid-round to check that your progress survives. Finish and verify the private pilot count. **Try another language** returns to the public picker. To test a second language privately, open its own **Test on phone** invitation in Studio.
 
 Pausing keeps the published selection locked. Prepare a separate release if you need to change the recordings or round size.
 
@@ -91,6 +105,12 @@ Open [Results](http://127.0.0.1:8765/results) and select a **Study language** an
 2. **Read across a row of Intended emotion → heard emotion.** The matching column counts correct identifications. Divide it by all votes in that row to get recognition. **Can’t tell** contributes to the denominator. Robotic and wrong-word flags can accompany any answer and add no extra votes.
 3. **Investigate a take.** The shortlist highlights recordings with at least ten votes and a disagreement or feedback flag. Use **Per-take evidence** to find the request ID, search for it in **Library**, then replay the recording alongside another take of the same line.
 4. **Check what changed.** Compare takes with the same wording, voice and intended emotion. For passage length, use matched groups. A **Long** badge means the recording is at least ten seconds long. Duration alone cannot establish that an emotion faded.
+
+### Recognition and confusion answer different questions
+
+The offline analysis in Results uses the same filtered votes. Choose one language. Each target needs at least ten votes before the panel compares confusion rates. A confused answer is a choice of another named emotion, including Neutral. **Can’t tell** counts in the denominator but is neither a match nor a named alternative. If ten responses contain seven matches, two other emotions and one uncertain answer, recognition is 70% and confusion is 20%. The remaining 10% is uncertainty. A tie can have multiple leaders.
+
+Current Results combines eligible sessions across playback versions. Older long-clip questions asked about the ending. New study sessions allow earlier answers and ask about the overall impression. Separate those versions before investigating fading. For cross-language comparisons, also account for wording, voice and the mix of listeners.
 
 **CSV** and **Findings** use the current filters. Generation metrics and public session quality cover all listener groups for the selected language. Keep detailed exports private and remove identifiers before sharing findings.
 
@@ -118,6 +138,9 @@ Local storage uses ignored files under `experiments/studio/`. The hosted backend
 
 | Symptom | What to check |
 | --- | --- |
+| No clips appear in Prepare pilot | Check language, pool, active status, audio review, duration up to 30 seconds and approval of the exact translated revision. A verified question bank alone does not qualify study takes. |
+| Selection saved but no phone test | Check private phone configuration and the active hosted release. Published rounds have their own card. |
+| Next clip feels slow | Compare the [complete playback transition](voting.md#measuring-the-wait). The latency recorded at generation time measures different work. |
 | Sign-in returns 503 | Set both `ADMIN_PASSWORD` and `SESSION_SECRET` in the root `.env`, then restart. |
 | Sign-in returns 429 | Wait one minute before trying again. |
 | Session disappears over local HTTP | Keep `COOKIE_SECURE=false` on loopback and use the same hostname throughout. |

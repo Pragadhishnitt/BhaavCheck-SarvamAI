@@ -9,7 +9,8 @@ Listen to a voice without seeing the intended emotion. What do you hear?</p>
 <p align="center">
   <a href="https://bhaavcheck-voting.vercel.app/languages"><strong>🎧 Start listening</strong></a> &nbsp; · &nbsp;
   <a href="#local-setup">Local setup</a> &nbsp; · &nbsp;
-  <a href="docs/studio.md">Studio guide</a>
+  <a href="docs/studio.md">Studio guide</a> &nbsp; · &nbsp;
+  <a href="docs/voting.md">How voting works</a>
 </p>
 
 ---
@@ -18,12 +19,12 @@ BhaavCheck tests how well Sarvam’s text-to-speech model conveys emotion. Liste
 
 ## Try a round
 
-[English](https://bhaavcheck-voting.vercel.app/vote?lang=v7cs4r) · [Hindi](https://bhaavcheck-voting.vercel.app/vote?lang=h8q5wn) · [Tamil](https://bhaavcheck-voting.vercel.app/vote?lang=m7k4px)
+[English](https://bhaavcheck-voting.vercel.app/vote?lang=v7cs4r) · [Hindi](https://bhaavcheck-voting.vercel.app/vote?lang=h8q5wn) · [Tamil](https://bhaavcheck-voting.vercel.app/vote?lang=m7k4px) · [Telugu](https://bhaavcheck-voting.vercel.app/vote?lang=b3z6vt) · [Malayalam](https://bhaavcheck-voting.vercel.app/vote?lang=p4r9gy) · [Kannada](https://bhaavcheck-voting.vercel.app/vote?lang=j6xs3f)
 
 Each of these rounds has two listening checks followed by 15 different recordings. You may hear the same words more than once, spoken in different ways.
 1. **[Choose a language](https://bhaavcheck-voting.vercel.app/languages)** you understand well. Headphones help. You won’t need an account or a microphone.
 2. **Listen to two human recordings.** Enter the number or time you hear in each one.
-3. **Vote by ear.** Play each AI take to the end, replay if needed, then choose an emotion or **Can’t tell**. You can also flag a robotic sound or a wrong word.
+3. **Vote by ear.** Audio starts automatically when your browser allows it. Tap **Play** if needed. Choose an emotion or **Can’t tell** once you hear enough. You can replay a clip or turn off autoplay. You can also flag a robotic sound or a wrong word.
 
 Know another language? Select **Try another language** after your last vote. Each new round has its own listening checks. If you helped prepare or review a language, please skip its public round.
 
@@ -31,10 +32,12 @@ Know another language? Select **Try another language** after your last vote. Eac
 
 | Mode | What listeners hear | How votes are used |
 | --- | --- | --- |
-| **Study** | Neutral lines performed with different emotions | Measure recognition and compare repeated takes |
-| **Scene** | Dialogue from a short script | Choose performances to join into a scene |
+| **Study** | Lines with open or emotionally suggestive wording performed with different emotions | Measure recognition and compare repeated takes |
+| **Scene** | Dialogue from a short script | Support a separate scene workflow when configured |
 
 If 7 of 10 eligible votes match the requested emotion, recognition is **70%**, even if the other three listeners chose **Can’t tell**. Only completed, cleared public study rounds count. [See how to interpret the results](docs/studio.md#read-the-results).
+
+[Follow one vote through the code](docs/voting.md) to see how the player avoids repeated takes, delivers private audio and recovers from a dropped connection.
 
 ## Local setup
 
