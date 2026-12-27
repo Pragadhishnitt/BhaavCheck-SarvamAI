@@ -1352,3 +1352,73 @@ def test_check_still_requires_full_listen(study):
     study[0] += 1.1
     body = dict(step=state["step"], response=check_answer(state))
     assert client.post("/api/check", json=body).status_code == 425
+
+
+def test_inline_audio_is_committed_blind_and_resumable(study, monkeypatch):
+    client = browser()
+    client.headers["X-Playback"] = "inline"
+    state = start(client).json()
+    for n in range(2):
+        assert client.get(state["audio"]).is_success
+        study[0] += 2
+        response = client.post("/api/check", json={
+            "step": state["step"], "response": check_answer(state)
+        })
+        if not n:
+            assert "x-ballot-state" not in response.headers
+            state = response.json()
+    for n in range(1, 13):
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "audio/wav"
+        assert response.headers["cache-control"] == "private, no-store"
+        assert "assignment;dur=" in response.headers["server-timing"]
+        assert "delivery;dur=" in response.headers["server-timing"]
+        assert response.content == b"private pcm"
+        state = json.loads(response.headers["x-ballot-state"])
+        assert set(state) == {"audio", "number", "total", "protocol", "step", "stage"}
+        assert state["number"] == n
+        assert client.get("/api/state").json()["step"] == state["step"]
+        study[0] += 2
+        body = {"step": state["step"], "emotion": "unsure"}
+        response = client.post("/api/vote", json=body)
+        if n == 1:
+            assert client.post("/api/vote", json=body).status_code == 409
+            assert client.get(state["audio"]).status_code == 409
+    assert response.json() == {"stage": "done"}
+    with b.transaction() as run:
+        assert run("select count(*) n from votes").fetchone()["n"] == 12
+
+
+def test_inline_storage_failure_preserves_vote_and_ticket(study, monkeypatch):
+    client = browser()
+    state = passed(client, study)
+    assert client.get(state["audio"]).is_success
+    study[0] += 2
+    body = {"step": state["step"], "emotion": "neutral"}
+    with monkeypatch.context() as patch:
+        patch.setattr(b, "recording", Mock(side_effect=httpx.TimeoutException("timeout")))
+        response = client.post("/api/vote", json=body, headers={"X-Playback": "inline"})
+    new = response.json()
+    assert new["number"] == 2 and new["step"] != state["step"]
+    assert client.post("/api/vote", json=body).status_code == 409
+    assert client.get(new["audio"]).is_success
+    with b.transaction() as run:
+        assert run("select count(*) n from votes").fetchone()["n"] == 1
+
+
+def test_inline_withdrawal_during_fetch_rejected(study, monkeypatch):
+    client = browser()
+    state = passed(client, study)
+    assert client.get(state["audio"]).is_success
+    study[0] += 2
+
+    def withdraw(cid):
+        with b.transaction() as run:
+            run("update clips set active=? where id=?", False, cid)
+        return b"withdrawn", 2
+
+    monkeypatch.setattr(b, "recording", withdraw)
+    response = client.post("/api/vote", json={"step": state["step"], "emotion": "angry"},
+                           headers={"X-Playback": "inline"})
+    assert response.status_code == 403 and b"withdrawn" not in response.content
+    assert "x-ballot-state" not in response.headers
