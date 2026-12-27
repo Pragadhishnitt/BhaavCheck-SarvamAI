@@ -169,7 +169,7 @@ def owner_round(study):
     Bind that decision to the approved clip list, check bank and round size.
     Keep the existing manifest serialization and Tamil session keys unchanged.
     """
-    if not study or study.language not in ("hi", "en") or study.scene or not study.human_reviewed:
+    if not study or study.language not in ("hi", "en", "te", "kn", "ml") or study.scene or not study.human_reviewed:
         return False
     approved = os.getenv(f"{study.language.upper()}_OWNER_ROUND", "")
     if not re.fullmatch("[0-9a-f]{64}", approved):

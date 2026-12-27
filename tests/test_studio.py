@@ -880,3 +880,28 @@ def test_publication_controls_require_owner_and_current_version(owner, monkeypat
     assert store.rows("select manifest from study_releases")[0]["manifest"] == pool.model_dump_json()
     assert owner.post(API + "logout").is_success
     assert owner.put(route, json=pause).status_code == 401
+
+
+def test_private_audition_scope(owner, monkeypatch):
+    monkeypatch.setenv("STUDIO_LIVE_TTS", "true")
+    exp = studio.Experiment(**{**DATA, "voice": "other_voice", "emotions": ["neutral"]},
+                            live=True, takes=1, confirm_calls=1)
+    pairs = {(exp.language, exp.voice)}
+    assert owner.post(API+"experiments", json=exp.model_dump()).status_code == 422
+    with pytest.raises(studio.HTTPException):
+        studio.create(exp, source="audition")
+    eid = studio.create(exp, source="audition", audition_voices=pairs)
+    clip, = studio.library(eid)
+    assert clip["source"] == "audition"
+    cid = clip["id"]
+    assert owner.post(API+f"clips/{cid}/generate?paid=true").status_code == 403
+    with pytest.raises(studio.HTTPException):
+        studio.generate(cid, True, audition_voices={("other", exp.voice)})
+    monkeypatch.setattr(lab, "SarvamAI", Mock())
+    monkeypatch.setattr(lab, "convert", Mock(return_value=SimpleNamespace(
+        warnings=[], request_id="test", audios=[base64.b64encode(lab.placeholder(1))])))
+    assert not studio.generate(cid, True, audition_voices=pairs)["error"]
+    assert owner.get(API+f"clips/{cid}/audio").is_success
+    with pytest.raises(studio.HTTPException):
+        studio.generate(cid, True, audition_voices=pairs)
+    assert lab.convert.call_count == 1

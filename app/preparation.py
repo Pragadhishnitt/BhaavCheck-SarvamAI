@@ -424,7 +424,7 @@ def revoke(digest: str):
     return {}
 
 
-def release_summaries():
+def release_summaries(*, include_private=False):
     # Keep the answer key and private object IDs out of the dashboard response.
     summaries = []
     from voter.main import PUBLIC_CODES
@@ -448,6 +448,8 @@ def release_summaries():
                 row["paused"] = bool(row["paused"])
             if digest or owner_round(study):
                 row["owner_clips"] = study.clips
+            elif include_private:
+                row["private_clips"] = study.clips
             row.update(
                 pool_size=len(study.clips),
                 per_listener=study.per_listener,
@@ -599,7 +601,7 @@ def preparation():
                     items=store.rows(
                         "select * from review_items order by decided_at desc"
                     ),
-                    releases=release_summaries(),
+                    releases=release_summaries(include_private=True),
                     pilots=[lang for lang in LANGUAGES if pilot_key(lang)],
                     pilot_counts=pilot_progress(),
                     enabled=[
@@ -718,7 +720,7 @@ def prepare(data: Manifest):
         raise HTTPException(409, "The approved public round is locked.")
     with store.connection() as db:
         rows = candidates(
-            lambda sql, *args: store.execute(db, sql, *args), study, "", ""
+            lambda sql, *args: store.execute(db, sql, *args), study, "", "pilot-study-preparation"
         )
         require(
             len(rows) == len(data.ids)

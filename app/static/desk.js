@@ -180,7 +180,7 @@ function assignment(){
  const language=$('#inviteLang').value
  $('#inviteLink').hidden=true
  checklist($('#inviteItems'),$('#inviteKind').value==='draft'?desk.drafts.filter(x=>x.language===language&&x.english_reviewed):
- clips.filter(c=>!local(c)&&c.active&&c.status==='ready'&&c.language===language))
+ clips.filter(c=>c.source==='studio'&&c.active&&c.status==='ready'&&c.language===language))
 }
 $('#inviteLang').onchange=$('#inviteKind').onchange=assignment
 $('#invite').onclick=async()=>{
@@ -276,7 +276,7 @@ function releasePool(){
   [metrics.joined+' joined',metrics.passed+' passed checks',metrics.finished+' finished',
    quantity(metrics.votes,'vote')+' saved',metrics.failed+' failed checks',metrics.held+' held'].join(' · '):''
  if(!sameLanguage){
-  $('#roundSize').value=draft?.size||String(saved?.per_listener||12)
+  $('#roundSize').value=draft?.size||String(saved?.per_listener||15)
   setupChecks(saved,lang,draft)
  }
  listeningDesk.choiceForPilot()
@@ -284,7 +284,15 @@ function releasePool(){
  $('#savedRelease').textContent=!saved?'No round saved yet.':saved.invalid?'Previous selection needs review.':
   saved.owner_clips?'Published round · '+saved.round_size+' per listener from '+saved.pool_size+' clips. Phone tests stay separate from public votes.':
   'Last saved · '+saved.round_size+' per listener from '+saved.pool_size+' clips · '+new Date(saved.updated_at).toLocaleString()
+ if(!saved?.owner_clips){
+  $('#selectionHint').textContent='Private pilots can include active, owner-reviewed direct recordings. Public voting requires separate approval.'
+  if(saved?.check_count&&!desk.pilots?.includes(saved.language))$('#savedRelease').textContent+=' · Phone access is not configured yet.'
+ }
  releaseItems()
+ if(!saved?.owner_clips&&!draft&&saved?.private_clips){
+  for(const box of $('#releaseItems').querySelectorAll('input'))box.checked=saved.private_clips.includes(box.value)
+  $('#releaseItems').onchange()
+ }
  if(!saved?.owner_clips&&draft&&draft.pool===$('#releasePool').value){
   for(const box of $('#releaseItems').querySelectorAll('input'))box.checked=draft.selected.has(box.value)
   $('#releaseItems').onchange()
@@ -298,7 +306,8 @@ async function openPhonePilot(){
  await show('languages')
  if(location.hash!=='#pilot-'+lang||tab!=='languages')return
  $('[data-panel=launchPanel]').click()
- $('#launchPanel').scrollIntoView({block:'start'})
+ const card=$('#liveCards [data-language="'+lang+'"]')
+ ;(card||$('#launchPanel')).scrollIntoView({block:'center'})
 }
 window.addEventListener('hashchange',openPhonePilot)
 $('#showPilot').onclick=async()=>{
@@ -367,9 +376,10 @@ function releaseItems(){
   for(const input of list.querySelectorAll('input'))input.disabled=true
   return
  }
- checklist($('#releaseItems'),clips.filter(c=>c.language===lang&&c.active&&!local(c)&&c.status==='ready'&&c.duration<=30&&emotions.includes(c.intended_emotion)&&!/[<\[]/.test(c.sentence)&&(c.scene_id||'')===$('#releasePool').value&&
+ checklist($('#releaseItems'),clips.filter(c=>c.language===lang&&c.active&&['studio','audition'].includes(c.source)&&c.status==='ready'&&c.duration<=30&&emotions.includes(c.intended_emotion)&&!/[<\[]/.test(c.sentence)&&(c.scene_id||'')===$('#releasePool').value&&
  (!c.draft_id||desk.drafts.some(d=>d.id===c.draft_id&&d.revision===c.draft_revision&&d.english_reviewed&&d.native_reviewed))&&
- ((lang==='ta-IN'&&c.reviewed)||desk.items.find(x=>x.target===c.id&&x.decision)?.decision==='approved')),describeRound)
+ ((c.reviewed&&!c.draft_id&&!c.scene_id&&!desk.items.some(x=>x.target===c.id&&x.decision==='revise'))||
+ (c.source==='studio'&&((lang==='ta-IN'&&c.reviewed)||desk.items.find(x=>x.target===c.id&&x.decision)?.decision==='approved')))),describeRound)
 }
 
 const cards=()=>Array.from($('#questions').children)

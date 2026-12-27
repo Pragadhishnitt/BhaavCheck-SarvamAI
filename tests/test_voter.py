@@ -599,6 +599,9 @@ def test_fewest_votes_then_mix(study):
         other = dict(same, id="other", sentence="new sentence")
         assert v.choose(run, prev["listener_id"], [same, other]) == "other"
         assert v.choose(run, prev["listener_id"], [same, dict(other, n=1)]) == "same"
+        alternative = dict(same, id="different", intended_emotion="neutral")
+        assert v.choose(run, prev["listener_id"], [same, alternative], diverse=True) == "different"
+        assert v.choose(run, prev["listener_id"], [same, alternative, dict(other, n=1)], diverse=True) == "other"
 
 
 def test_scene_pool_separation(study, monkeypatch):
@@ -1183,7 +1186,7 @@ def test_english_fleurs_source_is_distinct():
 
 
 @pytest.mark.parametrize("study", [[f"{i:032x}" for i in range(16)]], indirect=True)
-@pytest.mark.parametrize("lang", ["hi", "en"])
+@pytest.mark.parametrize("lang", ["hi", "en", "te", "ml", "kn"])
 def test_owner_release_and_private_phone_test(study, monkeypatch, request, lang):
     prefix = lang.upper()
     from hashlib import sha256
@@ -1194,6 +1197,8 @@ def test_owner_release_and_private_phone_test(study, monkeypatch, request, lang)
     )
     with b.transaction() as run:
         run("update experiments set language=?", lang + "-IN")
+        if lang in ("kn", "ml"):
+            run("update experiments set source='audition'")
         run("""insert into experiment_details(experiment_id,sentence_count,settings)
             select id,1,'{}' from experiments""")
         run("insert into study_releases values(?,?,'now')", lang, pool.model_dump_json())
@@ -1209,7 +1214,7 @@ def test_owner_release_and_private_phone_test(study, monkeypatch, request, lang)
     assert client.get(state_url).status_code == 403
     monkeypatch.setenv(prefix + "_OWNER_ROUND", sha256(original.encode()).hexdigest())
     assert b.owner_round(pool)
-    assert not b.owner_round(pool.model_copy(update={"language": "te"}))
+    assert not b.owner_round(pool.model_copy(update={"language": "ta"}))
     assert not b.owner_round(pool.model_copy(update={"per_listener": 12}))
     assert not b.owner_round(pool.model_copy(update={"clips": ids[1:]}))
     assert not b.owner_round(pool.model_copy(update={"scene": CHECK}))

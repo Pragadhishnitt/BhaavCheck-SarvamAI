@@ -162,10 +162,21 @@ def check_translation(row, status):
         )
 
 
-def create(data, source="studio", imported=None, *, db=None, comparison=None):
+def create(
+    data, source="studio", imported=None, *, db=None, comparison=None, audition_voices=()
+):
     if not data.live:
         raise HTTPException(422, "Studio only accepts confirmed live batches.")
-    if data.voice not in voices(data.language) or len(set(data.emotions)) != len(
+    # Only the private batch runner can supply explicit audition pairs.
+    if source == "audition":
+        if imported is not None or data.scene_id or data.draft_id or (
+            data.language, data.voice
+        ) not in audition_voices:
+            raise HTTPException(422, "Unapproved audition pair.")
+        allowed = [data.voice]
+    else:
+        allowed = voices(data.language)
+    if data.voice not in allowed or len(set(data.emotions)) != len(
         data.emotions
     ):
         raise HTTPException(422, "Check voice or repeated emotions.")
@@ -385,15 +396,18 @@ def library(eid=None):
     return json.loads(clean(json.dumps(rows, ensure_ascii=False)))
 
 
-def generate(cid, paid):
+def generate(cid, paid, *, audition_voices=()):
     r = one(cid)
-    if (
-        r["is_mock"]
-        or not lab.MODEL
-        or not enabled("TTS")
-        or not paid
-        or r["source"] != "studio"
-    ):
+    if audition_voices:
+        permitted = (
+            r["source"] == "audition"
+            and (r["language"], r["voice"]) in audition_voices
+            and r["status"] == "queued"
+            and not json.loads(r["history"])
+        )
+    else:
+        permitted = r["source"] == "studio"
+    if r["is_mock"] or not lab.MODEL or not enabled("TTS") or not paid or not permitted:
         raise HTTPException(403, "Live generation requires confirmation.")
     if r["draft_id"]:
         check_translation(r, 409)

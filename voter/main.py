@@ -215,6 +215,10 @@ def context(request: Request, lang: str = "ta"):
 
 def candidates(run, study, sid, cohort):
     # Only completed, cleared responses influence exposure. Pilot and public are separate.
+    # A private dry run can use reviewed direct entries without asserting native
+    # approval. Only the server creates the cohort after checking the pilot key.
+    private = cohort.startswith("pilot-study-") and not study.scene and not study._managed
+    owner = b.owner_round(study)
     marks = ",".join("?" for _ in study.clips)
     return run(
         f"""select c.id,c.intended_emotion,e.sentence,c.duration,
@@ -226,7 +230,11 @@ def candidates(run, study, sid, cohort):
         left join experiment_details d on d.experiment_id=e.id
         left join study_drafts draft on draft.id=d.draft_id
         where (d.draft_id is null or (draft.revision=d.revision and draft.english_reviewed and draft.native_reviewed))
-        and c.id in ({marks}) and e.language=? and e.source='studio'
+        and c.id in ({marks}) and e.language=?
+        and (e.source='studio' or (e.source='audition' and ? and r.reviewed
+            and d.experiment_id is not null and d.draft_id is null
+            and not exists (select 1 from review_items blocked where blocked.kind='clip'
+              and blocked.target=c.id and blocked.decision='revise')))
         and c.intended_emotion in ('happy','sad','angry','fear','neutral')
         and (d.scene_id is null or (replace(e.sentence,'[','')=e.sentence and replace(e.sentence,'<','')=e.sentence))
         and coalesce(d.scene_id,'')=?
@@ -246,14 +254,15 @@ def candidates(run, study, sid, cohort):
         cohort,
         *study.clips,
         study.language + "-IN",
+        private or (owner and study.language in ("kn", "ml")),
         study.scene or "",
         study.language,
-        b.owner_round(study),
+        owner or private,
         sid,
     ).fetchall()
 
 
-def choose(run, sid, rows):
+def choose(run, sid, rows, *, diverse=False):
     # Draw from the least-exposed tier. Balance labels and wording within that tier.
     prior = run(
         """select e.sentence,c.intended_emotion,c.duration from votes v
@@ -265,7 +274,20 @@ def choose(run, sid, rows):
     texts = Counter(x["sentence"] for x in prior)
     long_count = sum(x["duration"] >= 10 for x in prior)
 
+    pairs = Counter((x["sentence"], x["intended_emotion"]) for x in prior)
+
     def rank(c):
+        # SQL randomizes ties. In the new rounds exhaust fresh wordings and
+        # performances before replaying a different take of the same prompt.
+        if diverse:
+            return (
+                pairs[c["sentence"], c["intended_emotion"]],
+                texts[c["sentence"]],
+                bool(prior and prior[-1]["sentence"] == c["sentence"]),
+                c["n"],
+                labels[c["intended_emotion"]],
+                int(c["duration"] >= 10 and long_count >= 2),
+            )
         return (
             c["n"],
             int(c["duration"] >= 10 and long_count >= 2),
@@ -518,7 +540,7 @@ def advance(data, ctx, request):
         run(
             """update listeners set passed_check=true,current_clip=?,step=?,
             delivered_at=null,duration=null where id=?""",
-            choose(run, sid, clips),
+            choose(run, sid, clips, diverse=not study.scene and study.language in ("te", "ml", "kn")),
             uuid4().hex,
             sid,
         )

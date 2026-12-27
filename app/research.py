@@ -59,7 +59,7 @@ def eligible(scene=None):
         left join experiment_details d on d.experiment_id=e.id
         where l.completed_at is not null and l.passed_check and l.quality_status='cleared'
         and substr(l.cohort,1,?)=? and l.study_language || '-IN'=e.language
-        and coalesce(d.scene_id,'')=? and not e.is_mock and e.source='studio'
+        and coalesce(d.scene_id,'')=? and not e.is_mock and e.source in ('studio','audition')
         and c.active and c.status='ready'""",
         13,
         "public-scene-" if scene else "public-study-",
@@ -96,15 +96,22 @@ def report(language="all", audience="all"):
     clips = store.rows(
         """select c.id,c.request_id,c.status,c.latency_ms,c.duration,c.take_no,
         c.intended_emotion,c.error,c.warnings,c.missing_words_flag,c.stt_error,
-        e.language,e.voice,e.id as experiment,e.sentence,t.prediction,t.probabilities,d.pair_group
+        e.language,e.voice,e.id as experiment,e.source,e.sentence,t.prediction,t.probabilities,d.pair_group
         from clips c join experiments e on e.id=c.experiment_id
         left join experiment_details d on d.experiment_id=e.id
         left join text_cues t on t.language=e.language and t.sentence=e.sentence
-        where not e.is_mock and e.source='studio' and d.scene_id is null
+        where not e.is_mock and e.source in ('studio','audition') and d.scene_id is null
         order by e.created_at desc,c.intended_emotion,c.take_no"""
     )
+    published = {
+        cid for row in store.rows(
+            "select r.manifest from study_releases r join study_publications p on p.language=r.language"
+        ) for cid in json.loads(row["manifest"])["clips"]
+    }
     takes = []
     for c in clips:
+        if c.pop("source") == "audition" and c["id"] not in published:
+            continue
         if language != "all" and c["language"] != language + "-IN":
             continue
         cid = c.pop("id")

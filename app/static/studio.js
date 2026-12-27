@@ -78,6 +78,11 @@ function counts(){
  $('#count').textContent=clips.filter(pending).length
  const scope=$('#scope'),prev=scope.value
  scope.replaceChildren(new Option('All pending takes',''))
+ for(const language of new Set(clips.filter(c=>c.source==='audition').map(c=>c.language))){
+  const items=clips.filter(c=>c.source==='audition'&&c.language===language)
+  const name=data.languages[language]?.name||language
+  scope.add(new Option(name+' · private auditions · '+items.filter(pending).length+' pending','audition-'+language))
+ }
  for(const [id,rows] of groups(clips)){
   const c=rows[0]
   scope.add(new Option(voiceName(c.voice)+' · '+c.sentence+' · '+date(c),id))
@@ -105,6 +110,11 @@ async function start(session){
  try{await load()}catch(err){$('#loading').textContent='Unable to load recordings. Reload to retry.';throw err}
  $('#loading').hidden=$('#login').hidden=true
  $('#work').hidden=$('nav').hidden=$('#logout').hidden=false
+ if(/^#audition-[a-z]{2}$/.test(location.hash)){
+  const scope=$('#scope')
+  scope.value=location.hash.slice(1)+'-IN'
+  if(scope.value)return show('queue')
+ }
  if(location.hash==='#pending-creation')return creationQueue.open()
  if(/^#listening-[a-z]{2}$/.test(location.hash))return listeningDesk.openInvitation()
  if(/^#pilot-[a-z]{2}$/.test(location.hash)&&data.languages[location.hash.slice(-2)+'-IN'])return openPhonePilot()
@@ -275,7 +285,7 @@ function render(keepPlaying=false){
  }
  const batch=batches.get(selected),c=batch[0]
  const heading=node('div','','between')
- heading.append(node('span',voiceName(c.voice)+' · '+data.languages[c.language].name,'kicker'),node('span',local(c)?'Local only':data.remote?'Private Supabase':'Local storage','pill'))
+ heading.append(node('span',voiceName(c.voice)+' · '+data.languages[c.language].name,'kicker'),node('span',c.source==='audition'?'Private audition':local(c)?'Local only':data.remote?'Private Supabase':'Local storage','pill'))
  const text=node('h3',c.sentence)
  text.lang=c.language
  panel.append(heading,text)
@@ -304,7 +314,7 @@ function render(keepPlaying=false){
   if(item.status!=='ready'){
    const row=node('div','','track')
    row.append(node('strong','Take '+item.take_no),node('small',item.error||title(item.status)))
-   if(!busy&&data.tts&&!blockedWording&&['failed','queued'].includes(item.status)){
+   if(item.source!=='audition'&&!busy&&data.tts&&!blockedWording&&['failed','queued'].includes(item.status)){
     row.append(button(item.error?'Retry':'Generate',async()=>{
      if(await confirmCost('Generate one take?',item.sentence+'\nOne paid speech request.','Generate'))await generate([item],false)
     },'link'))
@@ -334,7 +344,7 @@ function render(keepPlaying=false){
  },'link'))
  foot.append(node('small',local(c)?'Audio and notes stay on this computer.':''))
  if(local(c))foot.append(button('Blind listen ↗',()=>location.href='/lab'))
- if(!c.scene_id&&!blockedWording)foot.append(button('Reuse settings',()=>{
+ if(c.source!=='audition'&&!c.scene_id&&!blockedWording)foot.append(button('Reuse settings',()=>{
   $('#sentence').value=c.sentence
   clearDraft();selectLanguage(c.language);$('#voicePlan').value='single';$('#voice').value=c.voice
   $('#placement').value=c.per_sentence?'sentence':'passage'
@@ -358,7 +368,10 @@ $('#scope').onchange=()=>{focusId='';review()}
 function review(){
  stop()
  const box=$('#reviewItem'),scope=$('#scope').value
- const list=clips.filter(c=>pending(c)&&(!scope||c.experiment_id===scope))
+ const list=clips.filter(c=>pending(c)&&(!scope||c.experiment_id===scope||
+  (c.source==='audition'&&scope==='audition-'+c.language)))
+ // Keep the initial voice probes together before the five-emotion sets.
+ if(scope.startsWith('audition-'))list.sort((a,b)=>a.created_at.localeCompare(b.created_at))
  const c=clips.find(x=>x.id===focusId)||list[0]
  box.replaceChildren()
  box.className='panel'
@@ -369,7 +382,13 @@ function review(){
  focusId=c.id
  const top=node('div','','between')
  top.append(node('span',title(c.intended_emotion)+' · '+voiceName(c.voice),'kicker'),node('small',!c.active?'Inactive':c.reviewed?'Reviewed':list.length+' left to review'))
- box.append(top,node('h3',c.sentence),player(c),trace(c))
+ box.append(top)
+ if(c.source==='audition'){
+  const name=data.languages[c.language]?.name||c.language
+  const origin=data.languages[c.voice.split('_')[1]+'-IN']?.name
+  box.append(node('small',name+' · Private audition'+(origin?' · '+origin+' voice preset':'')))
+ }
+ box.append(node('h3',c.sentence),player(c),trace(c))
  const details=node('details')
  details.append(node('summary','Transcript & recording details'),
    node('p',c.transcript||'No transcript. Listen to check the wording.'),
