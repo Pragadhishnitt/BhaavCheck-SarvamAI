@@ -85,11 +85,14 @@ Pausing keeps the published selection locked. Prepare a separate release if you 
 
 ## Read the results
 
-Open [Results](http://127.0.0.1:8765/results) to compare vote counts, emotion mix-ups and differences between takes. Study rounds contain 12 or 15 distinct AI recordings. Recognition divides matching votes by all eligible votes, including **Can’t tell**. Owner reviews, private pilots, incomplete rounds and scene votes are excluded.
+Open [Results](http://127.0.0.1:8765/results) and select a **Study language** and **Listener group**. Study rounds contain 12 or 15 distinct recordings, so one completed session contributes several votes. Only completed public study sessions that passed the listening checks and cleared quality review count. Private pilots, owner reviews and scene votes stay separate.
 
-- Treat groups with fewer than ten votes as too small for conclusions.
-- Compare matched text and voices before attributing differences to language or passage length.
-- Listeners volunteer. Identity and attention cannot be guaranteed. First language and professional experience are self-reported and can overlap.
+1. **Read the counts first.** Check both listeners and votes for the group you are comparing. Treat groups with fewer than ten votes as too small for conclusions. First language and professional experience are self-reported and can overlap.
+2. **Read across a row of Intended emotion → heard emotion.** The matching column counts correct identifications. Divide it by all votes in that row to get recognition. **Can’t tell** contributes to the denominator. Robotic and wrong-word flags can accompany any answer and add no extra votes.
+3. **Investigate a take.** The shortlist highlights recordings with at least ten votes and a disagreement or feedback flag. Use **Per-take evidence** to find the request ID, search for it in **Library**, then replay the recording alongside another take of the same line.
+4. **Check what changed.** Compare takes with the same wording, voice and intended emotion. For passage length, use matched groups. A **Long** badge means the recording is at least ten seconds long. Duration alone cannot establish that an emotion faded.
+
+**CSV** and **Findings** use the current filters. Generation metrics and public session quality cover all listener groups for the selected language. Keep detailed exports private and remove identifiers before sharing findings.
 
 In **Scenes**, edit dialogue manually or request speaker suggestions. Shorter rounds use the available takes. The editor joins compatible winning recordings with a 300 ms pause between lines.
 
