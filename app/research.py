@@ -5,7 +5,9 @@ import io
 import json
 import re
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 from statistics import mean
+from app.insights import confusion_brief
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Response
 from app import lab, store, studio
@@ -73,6 +75,7 @@ def summarize(rows, key):
 
 
 def report(language="all", audience="all"):
+    captured_at = datetime.now(timezone.utc).isoformat()
     votes = eligible()
 
     def keep(v):
@@ -150,6 +153,7 @@ def report(language="all", audience="all"):
             latency=round(mean(delays)) if delays else None,
         ),
     )
+    result["brief"] = confusion_brief(result["confusion"], language, audience, captured_at)
     return json.loads(studio.clean(json.dumps(result, ensure_ascii=False)))
 
 

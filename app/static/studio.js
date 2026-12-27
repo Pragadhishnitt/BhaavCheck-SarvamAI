@@ -602,6 +602,21 @@ function table(parent,heading,rows,keys){
  }
  parent.append(wrap)
 }
+function researchBrief(box,b){
+ const panel=node('section','','panel')
+ panel.append(node('small','Offline analysis · cleared public studies · all rounds to '+new Date(b.captured_at).toLocaleString()+' · '+b.language+' / '+b.audience),
+  node('h3','Which target was most often heard as another emotion?'))
+ for(const row of b.evidence){
+  if(!b.leaders.includes(row.ref))continue
+  const detail=node('details')
+  detail.append(node('summary',row.target+' · '+row.confused+' of '+row.votes+' votes ('+(100*row.confused/row.votes).toFixed(1)+'%) · '+row.sessions+' sessions'),
+   node('p',Object.entries(row.heard).map(([k,n])=>(k==='unsure'?'Can’t tell':k)+' '+n).join(' · ')),
+   node('small','Evidence '+row.ref))
+  panel.append(detail)
+ }
+ panel.append(node('p',b.next),node('small','All votes count in the denominator. “Can’t tell” is separate from choosing another emotion. Sessions can contain repeated votes across takes. Wording and speaker mix may differ.'))
+ box.append(panel)
+}
 let reportSeq=0
 async function findings(){
  const seq=++reportSeq
@@ -615,6 +630,7 @@ async function findings(){
   const metric=node('div','','panel');metric.append(node('small',heading),node('h2',String(value)));cards.append(metric)
  }
  box.replaceChildren(cards,node('p',r.total.votes?r.total.caution:'No eligible votes yet. Pilot responses, owner reviews and scenes stay separate.'))
+ if(r.brief)researchBrief(box,r.brief)
  const summary=['group','listeners','votes','recognition','caution']
  if(r.evidence.length)table(box,'Takes to investigate · at least 10 votes',r.evidence,['request_id','language','intended_emotion','alternative','heard','recognition','listeners','votes','robotic','wrong_word'])
  table(box,'Intended emotion → heard emotion',r.confusion,[...summary,...emotions,'unsure','robotic','wrong_word'])
