@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, StrictBool
 from app import lab, store, studio
 from voter.ballot import (
     LANGUAGES,
+    SELF_REPORT_LANGUAGES,
     ListeningCheck,
     Question,
     RoundSize,
@@ -450,6 +451,8 @@ def release_summaries(*, include_private=False):
                 row["owner_clips"] = study.clips
             elif include_private:
                 row["private_clips"] = study.clips
+            if study.self_reported:
+                row["self_reported"] = True
             row.update(
                 pool_size=len(study.clips),
                 per_listener=study.per_listener,
@@ -502,7 +505,7 @@ def change_availability(language: str, data: Availability):
             raise HTTPException(409, "Check the published selection.")
         if not data.paused:
             rows = candidates(run, study, "", "")
-            if (not study.human_reviewed or len(rows) < study.size
+            if (not (study.human_reviewed or study.self_reported) or len(rows) < study.size
                     or len({r["intended_emotion"] for r in rows}) < 2):
                 raise HTTPException(409, "Review the eligible recordings before resuming.")
         changed = run(
@@ -526,6 +529,7 @@ def pilot_progress():
         sum(case when quality_status='review' then 1 else 0 end) as held,
         cast(sum((select count(*) from votes v where v.listener_id=l.id)) as integer) as votes
         from listeners l where substr(cohort,1,12)='pilot-study-'
+        or substr(cohort,1,11)='pilot-self-'
         group by study_language order by study_language"""
     )
 
@@ -549,7 +553,8 @@ def phone_pilot(language: str):
     except ValueError:
         raise HTTPException(409, "Check this language’s saved round.") from None
     require(
-        study.language == language and study.human_reviewed and len(study.clips) >= study.size,
+        study.language == language and (study.human_reviewed or study.self_reported)
+        and len(study.clips) >= study.size,
         "Check this language’s saved round.",
     )
     link = f"https://{voter_host()}/vote?lang={language}#pilot={key}"
@@ -602,6 +607,7 @@ def preparation():
                         "select * from review_items order by decided_at desc"
                     ),
                     releases=release_summaries(include_private=True),
+                    self_report_languages=sorted(SELF_REPORT_LANGUAGES),
                     pilots=[lang for lang in LANGUAGES if pilot_key(lang)],
                     pilot_counts=pilot_progress(),
                     enabled=[
@@ -633,11 +639,21 @@ class Manifest(BaseModel, extra="forbid"):
     listening_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     ids: list[str]
     human_reviewed: StrictBool
+    self_reported: StrictBool = False
     scene: str | None = None
     per_listener: RoundSize = 12
 
 
 def prepare_checks(data):
+    if data.self_reported:
+        require(
+            data.language in SELF_REPORT_LANGUAGES and not data.human_reviewed
+            and not data.scene and not data.listening_id and data.checks is None
+            and not data.reuse_checks,
+            "Self-reported studies cannot use listening checks or scenes.",
+        )
+        return [], []
+    require(data.human_reviewed, "Verify the listening checks first.")
     if data.listening_id:
         from app.listening import approved_checks
 
@@ -692,7 +708,7 @@ def prepare_checks(data):
 
 @router.post("/release")
 def prepare(data: Manifest):
-    require(store.REMOTE and data.language in LANGUAGES and data.human_reviewed)
+    require(store.REMOTE and data.language in LANGUAGES)
     if store.rows("select 1 from study_publications where language=?", data.language):
         raise HTTPException(409, "The published selection is locked, including while paused.")
     try:
@@ -700,7 +716,8 @@ def prepare(data: Manifest):
         study = Study(
             clips=data.ids,
             checks=checks,
-            human_reviewed=True,
+            human_reviewed=data.human_reviewed,
+            self_reported=data.self_reported,
             scene=data.scene,
             per_listener=data.per_listener,
             language=data.language,

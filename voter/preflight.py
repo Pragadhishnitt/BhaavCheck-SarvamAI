@@ -22,7 +22,10 @@ def main():
         ):
             print("Review the approved set before opening.")
             return 1
-        print("Human prompts:", len(study.checks))
+        if study.self_reported:
+            print("Language understanding is self-reported. No scored checks.")
+        else:
+            print("Human prompts:", len(study.checks))
         for check in study.checks:
             ballot.recording(check.recording)
         for row in clips:

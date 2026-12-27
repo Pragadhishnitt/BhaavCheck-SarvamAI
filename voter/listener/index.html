@@ -18,7 +18,7 @@
 <div class="eyebrow"><span lang="ta">தமிழ்</span> · <span id="size"></span> clips</div>
 <h1>Tamil listening test</h1>
 <p id="nativePrompt"></p>
-<p>Listen to AI voices and tell us what you hear. First, check your Tamil with two short listening questions. No account or microphone needed.</p>
+<p>Listen to AI voices and tell us what you hear. <span id="entryMethod">First, check your Tamil with two short listening questions.</span> No account or microphone needed.</p>
 <label>Nickname<input name="nickname" required maxlength="32" autocomplete="off" placeholder="Choose a nickname"></label>
 <label for="firstLanguage">First language</label>
 <select id="firstLanguage" name="first_language" required autocomplete="off">
@@ -42,6 +42,7 @@
 <label><input type="radio" name="device" value="speaker">Speaker</label>
 </div></fieldset>
 <label class="line"><input type="checkbox" name="professional">I work with voices professionally</label>
+<label class="line" id="selfReport" hidden><input type="checkbox" name="understands" disabled><span id="confirmLanguage"></span></label>
 <p class="small">By starting, you agree to let us store your nickname, profile, answers and timing for research. We use a session cookie and Cloudflare Turnstile to protect the study.</p>
 <div id="challenge"></div>
 <button disabled>Agree &amp; start →</button>

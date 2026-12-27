@@ -3,7 +3,10 @@ let desk,draftId=null,draftRevision=null,group
 function languageOptions(el,all=false){
  const prev=el.value
  el.replaceChildren()
- if(all)el.add(new Option('All languages','all'))
+ if(all){
+  el.add(new Option('All · Listening checks','all'))
+  el.add(new Option('All · Self-reported','self'))
+ }
  for(const [key,v] of Object.entries(data.languages))el.add(new Option(v.name===v.native?v.name:v.name+' · '+v.native,all?key.slice(0,2):key))
  if(prev)el.value=prev
 }
@@ -238,7 +241,9 @@ function renderPublications(){
   toggle.setAttribute('aria-label',verb+' '+name+' voting')
   const foot=node('div','','between')
   foot.append(node('small',native===name?'English':native),toggle)
-  card.append(top,node('p',r.round_size+' per listener · '+r.pool_size+' recordings'),link,actions,foot)
+  card.append(top,node('p',r.round_size+' per listener · '+r.pool_size+' recordings'))
+  if(r.self_reported)card.append(node('small','Self-reported language · No scored checks'))
+  card.append(link,actions,foot)
   list.append(card)
  }
 }
@@ -256,7 +261,7 @@ $('#refreshRounds').onclick=refreshPublications
 function releasePool(){
  const lang=$('#releaseLang').value
  const previous={
-  cards:cards(),reuse:$('#reuseChecks').checked,size:$('#roundSize').value,
+  cards:cards(),selfReport:$('#selfReportMode').checked,reuse:$('#reuseChecks').checked,size:$('#roundSize').value,
   pool:$('#releasePool').value,selected:new Set(checked($('#releaseItems')))
  }
  const sameLanguage=editLanguage===lang
@@ -267,23 +272,26 @@ function releasePool(){
  $('#releasePool').replaceChildren(new Option('Study',''),...[...scenes].map(x=>new Option('Scene · '+x.slice(0,8),x)))
  const saved=desk.releases.find(x=>x.language===lang.slice(0,2))
  $('#roundSize').disabled=$('#releasePool').disabled=!!saved?.owner_clips
- $('#showPilot').hidden=!!saved?.public_url||!saved?.check_count||!desk.pilots?.includes(saved.language)
+ $('#showPilot').hidden=!!saved?.public_url||!(saved?.check_count||saved?.self_reported)||!desk.pilots?.includes(saved.language)
  $('#selectionTitle').textContent=saved?.owner_clips?'Published selection':'Prepare a private round'
  $('#privateEditor').hidden=$('#selectionHint').hidden=!!saved?.owner_clips
  const metrics=desk.pilot_counts?.find(x=>x.language===lang.slice(0,2))
  $('#pilotMetrics').hidden=!metrics
  $('#pilotProgress').textContent=metrics?
-  [metrics.joined+' joined',metrics.passed+' passed checks',metrics.finished+' finished',
-   quantity(metrics.votes,'vote')+' saved',metrics.failed+' failed checks',metrics.held+' held'].join(' · '):''
+  [metrics.joined+' joined',saved?.self_reported?'Self-reported':metrics.passed+' passed checks',metrics.finished+' finished',
+   quantity(metrics.votes,'vote')+' saved',saved?.self_reported?null:metrics.failed+' failed checks',metrics.held+' held'].filter(Boolean).join(' · '):''
  if(!sameLanguage){
   $('#roundSize').value=draft?.size||String(saved?.per_listener||15)
   setupChecks(saved,lang,draft)
  }
  listeningDesk.choiceForPilot()
  if(draft&&scenes.has(draft.pool))$('#releasePool').value=draft.pool
+ $('#selfReportMode').checked=draft?.selfReport??Boolean(saved?.self_reported)
+ displayMethod()
  $('#savedRelease').textContent=!saved?'No round saved yet.':saved.invalid?'Previous selection needs review.':
   saved.owner_clips?'Published round · '+saved.round_size+' per listener from '+saved.pool_size+' clips. Phone tests stay separate from public votes.':
   'Last saved · '+saved.round_size+' per listener from '+saved.pool_size+' clips · '+new Date(saved.updated_at).toLocaleString()
+ if(saved?.self_reported)$('#savedRelease').textContent+=' · Self-reported language'
  if(!saved?.owner_clips){
   $('#selectionHint').textContent='Private pilots can include active, owner-reviewed direct recordings. Public voting requires separate approval.'
   if(saved?.check_count&&!desk.pilots?.includes(saved.language))$('#savedRelease').textContent+=' · Phone access is not configured yet.'
@@ -318,7 +326,8 @@ $('#showPilot').onclick=async()=>{
   const {matrix,link,size}=await api('pilot/'+lang.slice(0,2),{})
   if(lang!==$('#releaseLang').value||$('#launchPanel').hidden||tab!=='languages')return
   $('#pilotTitle').textContent=data.languages[lang].name+' · Private phone test'
-  $('#pilotSummary').textContent='Scan with your phone camera. The saved round has two listening questions and '+size+' clips.'
+  const selfReport=desk.releases.find(r=>r.language===lang.slice(0,2))?.self_reported
+  $('#pilotSummary').textContent='Scan with your phone camera. '+(selfReport?'Confirm your language, then listen to ':'Answer two listening questions, then listen to ')+size+' clips.'
   const scale=6,ctx=canvas.getContext('2d')
   canvas.width=canvas.height=matrix.length*scale
   ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height)
@@ -357,7 +366,7 @@ function describeRound(count){
  const {size,needed}=roundInfo(count)
  $('#roundSummary').textContent=needed>0
   ?'Select '+quantity(needed,'more clip')+' to prepare this round.'
-  :'Each listener hears two short checks, then '+quantity(size,'clip')+' from '+count+' selected.'
+  :($('#selfReportMode').checked?'Listeners confirm their language, then hear ':'Each listener hears two short checks, then ')+quantity(size,'clip')+' from '+count+' selected.'
  const live=desk.releases.find(r=>r.language===$('#releaseLang').value.slice(0,2))?.owner_clips
  $('#release').disabled=checkRecorder.busy||needed>0||count>100||!!live
  if(live)$('#roundSummary').textContent='The published selection is locked. Use Test on phone for a separate test session.'
@@ -484,7 +493,18 @@ $('#reuseChecks').onchange=()=>{
  editorChanged()
 }
 $('#releaseLang').onchange=()=>{if(desk)releasePool()}
-$('#releasePool').onchange=releaseItems
+function displayMethod(){
+ const enabled=desk.self_report_languages?.includes($('#releaseLang').value.slice(0,2))&&!$('#releasePool').value
+ $('#selfReportLabel').hidden=!enabled
+ if(!enabled)$('#selfReportMode').checked=false
+ $('#checkedMode').hidden=$('#selfReportMode').checked
+}
+$('#selfReportMode').onchange=()=>{
+ checkRecorder.pause()
+ displayMethod()
+ describeRound(checked($('#releaseItems')).length)
+}
+$('#releasePool').onchange=()=>{displayMethod();releaseItems()}
 $('#addQuestion').onclick=()=>{
  if(cards().length>=8)return
  addQuestion();cards().at(-1).open=true
@@ -658,20 +678,21 @@ $('#release').onclick=async()=>{
  const ids=checked($('#releaseItems'))
  const {size,needed}=roundInfo(ids.length)
  if(needed>0||ids.length>100)return message('Check the number of selected recordings.')
- if(!$('#humanOK').checked)return message('Confirm that a fluent speaker reviewed the language checks.')
- const per_listener=Number($('#roundSize').value),reuse_checks=$('#reuseChecks').checked
+ const self_reported=$('#selfReportMode').checked
+ if(!self_reported&&!$('#humanOK').checked)return message('Confirm that a fluent speaker reviewed the language checks.')
+ const per_listener=Number($('#roundSize').value),reuse_checks=!self_reported&&$('#reuseChecks').checked
  const language=$('#releaseLang').value.slice(0,2),scene=$('#releasePool').value||null
  const save=$('#release')
  const controls=$('#launchPanel')
  controls.inert=true
  save.disabled=true
  try{
-  const listening_id=$('#hostedChecks').checked?$('#hostedChecks').value:undefined
-  const checks=reuse_checks||listening_id?null:await Promise.all(cards().map((card,i)=>readCheck(card,i)))
-  if(!confirm('Replace the private '+language+' selection? Each listener gets two checks and '+size+' of '+ids.length+' clips.'))return
+  const listening_id=!self_reported&&$('#hostedChecks').checked?$('#hostedChecks').value:undefined
+  const checks=self_reported||reuse_checks||listening_id?null:await Promise.all(cards().map((card,i)=>readCheck(card,i)))
+  if(!confirm('Replace the private '+language+' selection? Each listener '+(self_reported?'confirms their language and hears ':'gets two checks and ')+size+' of '+ids.length+' clips.'))return
   save.textContent='Saving privately…'
-  await api('release',{language,listening_id,per_listener,reuse_checks,checks,ids,human_reviewed:true,scene})
-  if(!reuse_checks&&!listening_id){
+  await api('release',{language,listening_id,per_listener,reuse_checks,checks,ids,human_reviewed:!self_reported,...(self_reported?{self_reported}:{}),scene})
+  if(!self_reported&&!reuse_checks&&!listening_id){
    cards().forEach(checkRecorder.dispose)
    $('#questions').replaceChildren()
    editLanguage=''

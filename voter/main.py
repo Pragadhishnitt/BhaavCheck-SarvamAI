@@ -96,7 +96,8 @@ def home():
 
 
 def round_key(release, study):
-    return release + ("-scene-" if study.scene else "-study-") + b.fingerprint(study.model_dump_json())
+    kind = "self" if study.self_reported else "scene" if study.scene else "study"
+    return f"{release}-{kind}-" + b.fingerprint(study.model_dump_json())
 
 
 def public_languages(cookies=None):
@@ -125,7 +126,7 @@ def public_languages(cookies=None):
             if exc.status_code != 403:
                 raise
             continue
-        result.append((PUBLIC_CODES[lang], "or" if lang == "od" else lang, name, native, study.size))
+        result.append((PUBLIC_CODES[lang], "or" if lang == "od" else lang, name, native, study.size, study.self_reported))
     return result
 
 
@@ -142,9 +143,9 @@ def language_picker(request: Request, after: str = ""):
         cards = "".join(
             f'<a class="language" href="/vote?lang={code}">'
             f'<span class="script" lang="{native_lang}">{native if name != native else "Aa"}</span>'
-            f'<span class="cardText"><b>{name}</b><small>{size} clips</small></span>'
+            f'<span class="cardText"><b>{name}</b><small>{size} clips{" · Self-report" if self_reported else ""}</small></span>'
             '<span class="go" aria-hidden="true">→</span></a>'
-            for code, native_lang, name, native, size in options if code != after
+            for code, native_lang, name, native, size, self_reported in options if code != after
         )
         message = (
             'You’re all caught up. More languages will open after review. <a href="/">Back home</a>'
@@ -158,7 +159,7 @@ def language_picker(request: Request, after: str = ""):
     if not cards:
         if status == 200 and after in CODE_LANGUAGE:
             template = template.replace("Choose a <em>language</em>", "Thanks for <em>listening!</em>").replace(
-                "Pick a language you understand well. You’ll hear two short listening checks before you vote.",
+                "Choose a language you understand well. Self-report rounds start with your confirmation. Other rounds start with two listening questions.",
                 "There are no other rounds for you right now.",
             )
             cards = f'<p class="empty">{message}</p>'
@@ -244,7 +245,7 @@ def candidates(run, study, sid, cohort, *, only=None):
         f"""select c.id,c.intended_emotion,e.sentence,c.duration,c.experiment_id,
         (select count(*) from votes v join listeners l on l.id=v.listener_id
          where v.clip_id=c.id and l.cohort=? and l.quality_status='cleared'
-         and l.passed_check and l.completed_at is not null) as n
+         and l.passed_check=? and l.completed_at is not null) as n
         from clips c join experiments e on e.id=c.experiment_id
         left join clip_reviews r on r.clip_id=c.id
         left join experiment_details d on d.experiment_id=e.id
@@ -272,9 +273,10 @@ def candidates(run, study, sid, cohort, *, only=None):
         and not exists(select 1 from votes where listener_id=? and clip_id=c.id)
         order by n,random()""",
         cohort,
+        not study.self_reported,
         *ids,
         study.language + "-IN",
-        private or (owner and study.language in ("kn", "ml")),
+        private or (owner and (study.self_reported or study.language in ("kn", "ml"))),
         study.scene or "",
         study.language,
         owner or private,
@@ -378,13 +380,15 @@ def view(run, ctx):
     if not row:
         available(run, ctx)
         return dict(
-            stage="join", total=study.size, site=os.environ["TURNSTILE_SITE_KEY"]
+            stage="join", total=study.size, site=os.environ["TURNSTILE_SITE_KEY"],
+            **({"self_reported": b.LANGUAGES[study.language][0]} if study.self_reported else {}),
         )
     if row["quality_status"] == "excluded":
         return dict(stage="failed")
     if row["completed_at"]:
         return dict(stage="done")
-    return step_view(row, study, sid, count(run, sid) + 1 if row["passed_check"] else None)
+    voting = row["passed_check"] or study.self_reported
+    return step_view(row, study, sid, count(run, sid) + 1 if voting else None)
 
 
 def step_view(row, study, sid, number):
@@ -392,7 +396,7 @@ def step_view(row, study, sid, number):
     common = dict(step=row["step"], audio="/api/audio/" + ticket, total=study.size)
     if whole_clip_session(row):
         common["protocol"] = 2
-    if not row["passed_check"]:
+    if not study.self_reported and not row["passed_check"]:
         index, item, assigned = current_check(row, study)
         return dict(
             stage="check",
@@ -430,6 +434,7 @@ class Join(BaseModel, extra="forbid", strict=True, str_strip_whitespace=True):
     device: Literal["headphones", "speaker"]
     voice_professional: bool
     consent: bool
+    understands: bool = False
     token: str = Field(min_length=1, max_length=2048)
 
 
@@ -437,13 +442,18 @@ class Join(BaseModel, extra="forbid", strict=True, str_strip_whitespace=True):
 def join(data: Join, ctx=Depends(context)):
     if not data.consent:
         raise HTTPException(422, "Consent is required.")
-    b.verify(data.token)
     sid, cohort, study = ctx
-    assigned = study.draw_checks()
+    if study.self_reported and not data.understands:
+        raise HTTPException(422, "Confirm that you understand this language.")
+    b.verify(data.token)
+    assigned = (
+        [dict(step=uuid4().hex, self_reported=True)]
+        if study.self_reported else study.draw_checks()
+    )
     if not study.scene:
         assigned[0]["protocol"] = 2
     with b.transaction() as run:
-        available(run, ctx)
+        clips = available(run, ctx)
         if not run(
             """insert into listeners(id,study_language,cohort,nickname,first_language,
             device,voice_professional,created_at,challenge_hash,step,choices)
@@ -461,6 +471,12 @@ def join(data: Join, ctx=Depends(context)):
             json.dumps(assigned),
         ).rowcount:
             raise HTTPException(409, STALE)
+        if study.self_reported:
+            row = run(
+                "update listeners set current_clip=? where id=? returning *",
+                choose(run, sid, clips, diverse=True), sid,
+            ).fetchone()
+            return step_view(row, study, sid, 1)
         return view(run, ctx)
 
 
@@ -474,7 +490,7 @@ def audio(ticket: str, ctx=Depends(context)):
         row = listener(run, ctx, pair[1])
     identifier = (
         row["current_clip"]
-        if row["passed_check"]
+        if row["passed_check"] or study.self_reported
         else current_check(row, study)[1].recording
     )
     return deliver(ctx, pair[1], identifier)
@@ -528,7 +544,7 @@ def advance(data, ctx, request):
     sid, cohort, study = ctx
     with b.measure("assignment"), b.transaction() as run:
         row = listener(run, ctx, data.step, lock=True)
-        if bool(row["passed_check"]) != isinstance(data, Vote):
+        if bool(row["passed_check"] or study.self_reported) != isinstance(data, Vote):
             raise HTTPException(409, STALE)
         now = time()
         whole_clip = whole_clip_session(row)
@@ -597,8 +613,9 @@ def advance(data, ctx, request):
         if not clips:
             raise HTTPException(403, CLOSED)
         assigned = run(
-            """update listeners set passed_check=true,current_clip=?,step=?,
+            """update listeners set passed_check=?,current_clip=?,step=?,
             delivered_at=null,duration=null where id=? returning *""",
+            not study.self_reported,
             choose(
                 run, sid, clips,
                 diverse=not study.scene and (whole_clip or study.language in ("te", "ml", "kn")),

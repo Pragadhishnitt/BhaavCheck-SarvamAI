@@ -219,6 +219,13 @@ async function show(data) {
       $('#nativePrompt').textContent = lexicon[lang][0];
     }
     $('#size').textContent = data.total;
+    if (data.self_reported) {
+      $('#entryMethod').textContent = 'This round uses your own assessment of your language skills. We study these votes separately.';
+      $('#confirmLanguage').textContent = 'I understand spoken ' + data.self_reported + ' well enough to judge the emotion.';
+      $('#selfReport').hidden = false;
+      join.elements.understands.disabled = false;
+      join.elements.understands.required = true;
+    }
     verify(data.site);
     return;
   }
@@ -332,7 +339,8 @@ join.onsubmit = event => {
   const first = language === '__other__' ? fields.get('other_language')?.trim() : language;
   if (!first) return warn('Please choose your first language.');
   submit({nickname:fields.get('nickname'),first_language:first,
-    device:fields.get('device'),voice_professional:fields.has('professional'),consent:true,token});
+    device:fields.get('device'),voice_professional:fields.has('professional'),consent:true,token,
+    ...(state.self_reported ? {understands:fields.has('understands')} : {})});
 };
 round.onsubmit = event => {
   event.preventDefault();

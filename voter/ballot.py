@@ -21,13 +21,14 @@ from fastapi import HTTPException
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, Field, PrivateAttr, StrictBool, StringConstraints, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, StrictBool, StringConstraints, model_serializer, model_validator
 from typing import Annotated, Literal
 
 # Vercel's development runner enables INFO logs including HTTP query strings.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 RoundSize = Literal[12, 15]
 CHECK_COUNT = 2
+SELF_REPORT_LANGUAGES = frozenset({"bn", "mr", "gu", "pa", "od"})
 LANGUAGES = {
     "ta": ("Tamil", "தமிழ்"),
     "en": ("English", "English"),
@@ -113,14 +114,29 @@ class Study(BaseModel, extra="forbid"):
     # Runtime metadata is deliberately excluded from the signed round identity.
     _managed: bool = PrivateAttr(default=False)
     clips: list[Identifier] = Field(min_length=1, max_length=100)
-    checks: list[ListeningCheck] = Field(min_length=4, max_length=8)
+    checks: list[ListeningCheck] = Field(max_length=8)
     human_reviewed: StrictBool
     language: str = "ta"
     scene: Identifier | None = None
     per_listener: RoundSize = 12
+    self_reported: StrictBool = False
+
+    @model_serializer(mode="wrap")
+    def serialize_round(self, handler):
+        # Preserve the exact signed payload (and existing sessions) for checked studies.
+        values = handler(self)
+        if not self.self_reported:
+            values.pop("self_reported", None)
+        return values
 
     @model_validator(mode="after")
     def distinct_material(self):
+        if self.self_reported:
+            if (self.language not in SELF_REPORT_LANGUAGES or self.human_reviewed
+                    or self.scene or self.checks):
+                raise ValueError("Invalid self-reported round.")
+        elif len(self.checks) < 4:
+            raise ValueError("A checked study needs at least four listening prompts.")
         locale = fleurs_locale(self.language)
         if any(item.fleurs and item.fleurs.locale != locale for item in self.checks):
             raise ValueError("Recording does not match this language.")
@@ -170,7 +186,11 @@ def owner_round(study):
     Bind that decision to the approved clip list, check bank and round size.
     Keep the existing manifest serialization and Tamil session keys unchanged.
     """
-    if not study or study.language not in ("hi", "en", "te", "kn", "ml") or study.scene or not study.human_reviewed:
+    if not study or study.scene:
+        return False
+    if not study.self_reported and (
+        study.language not in ("hi", "en", "te", "kn", "ml") or not study.human_reviewed
+    ):
         return False
     approved = os.getenv(f"{study.language.upper()}_OWNER_ROUND", "")
     if not re.fullmatch("[0-9a-f]{64}", approved):
@@ -233,7 +253,14 @@ def configuration(lang="ta"):
                 missing.append("voting paused")
         elif managed:
             raise ValueError("Missing publication controls.")
-        if len(study.clips) < study.size or not study.human_reviewed:
+        # A missing or unreviewed bank never switches a round to self-report.
+        # Even a phone sign-off cannot override its exact publication pin.
+        if study.self_reported and (not row or (
+            os.getenv(f"{prefix}_RELEASE") == "public" and
+            not (managed and study._managed and owner_round(study))
+        )):
+            raise ValueError("Unregistered self-reported study.")
+        if len(study.clips) < study.size or not (study.human_reviewed or study.self_reported):
             missing.append("enough study clips and reviewed human checks")
     except ValueError:
         missing.append(f"valid {prefix}_STUDY")

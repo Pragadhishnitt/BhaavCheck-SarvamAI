@@ -100,7 +100,7 @@
 <div id="reviewItem"></div>
 </section>
 <section id="languages" hidden>
-<div class="intro"><div><h1>Language <em>desk</em></h1><p>Keep each language private until its own pilot passes.</p></div><button id="syncDesk">Refresh reviews</button></div>
+<div class="intro"><div><h1>Language <em>desk</em></h1><p>Manage listening checks, private tests and public rounds by language.</p></div><button id="syncDesk">Refresh reviews</button></div>
 <div class="tools" id="deskTabs"><button data-panel="draftPanel" class="selected">Translate</button><button data-panel="invitePanel">Native review</button><button data-panel="listeningPanel">Listening checks</button><button data-panel="launchPanel">Prepare pilot</button></div>
 <p id="products"></p>
 <div id="draftPanel">
@@ -150,6 +150,8 @@
 <div id="releaseItems" class="checklist"></div>
 <div class="stack" id="privateEditor">
 <h2>Language check</h2>
+<label id="selfReportLabel" hidden><input type="checkbox" id="selfReportMode"> Use self-reported language understanding. Results stay separate and listening reviews remain open until expiry.</label>
+<div id="checkedMode" class="stack">
 <p>Listeners hear two short, randomly chosen prompts before voting. They enter a number or time for each. Both must be correct. Replays are welcome.</p>
 <label id="hostedLabel" hidden><input type="checkbox" id="hostedChecks" value=""> Use the four verified hosted listening checks</label>
 <label id="reuseCheckLabel" hidden><input type="checkbox" id="reuseChecks"> Use this language’s saved recordings and questions</label>
@@ -163,7 +165,7 @@
 <div id="questions" class="stack"></div>
 <div class="tools"><button id="addQuestion" type="button">Add question</button><button id="removeQuestion" type="button" class="link">Remove last</button></div>
 </div>
-<label><input type="checkbox" id="humanOK"> A fluent speaker verified the recordings, questions and correct answers. Each prompt is separate from the study.</label>
+<label><input type="checkbox" id="humanOK"> A fluent speaker verified the recordings, questions and correct answers. Each prompt is separate from the study.</label></div>
 <p>Saving replaces this language’s private selection. It leaves the voting settings unchanged.</p>
 <button class="primary" id="release">Save private selection</button></div><p id="savedRelease"></p>
 </div></section>

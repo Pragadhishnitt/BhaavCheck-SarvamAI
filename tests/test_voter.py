@@ -1168,8 +1168,8 @@ def test_switch_to_another_released_language(study, monkeypatch):
         v,
         "public_languages",
         lambda cookies=None: [
-            (ta, "ta", "Tamil", "தமிழ்", 15),
-            (en, "en", "English", "English", 12),
+            (ta, "ta", "Tamil", "தமிழ்", 15, False),
+            (en, "en", "English", "English", 12, False),
         ],
     )
     page = c.get("/languages?after=" + ta)
@@ -1422,3 +1422,117 @@ def test_inline_withdrawal_during_fetch_rejected(study, monkeypatch):
                            headers={"X-Playback": "inline"})
     assert response.status_code == 403 and b"withdrawn" not in response.content
     assert "x-ballot-state" not in response.headers
+
+
+def test_self_report_is_explicit_and_never_a_missing_check_fallback():
+    from app.preparation import Manifest, prepare_checks
+    from fastapi import HTTPException
+
+    checked = b.Study(clips=ROUNDS, checks=CHECKS, human_reviewed=True)
+    assert "self_reported" not in json.loads(checked.model_dump_json())
+    base = dict(language="bn", clips=ROUNDS, human_reviewed=False, checks=[], self_reported=True)
+    for change in (dict(language="ta"), dict(scene=CHECK), dict(human_reviewed=True),
+                   dict(checks=CHECKS), dict(self_reported=False)):
+        with pytest.raises(ValueError):
+            b.Study(**{**base, **change})
+    data = Manifest(language="bn", ids=ROUNDS, human_reviewed=False, self_reported=True)
+    assert prepare_checks(data) == ([], [])
+    for change in (dict(listening_id=CHECK), dict(reuse_checks=True), dict(language="hi"),
+                   dict(scene=CHECK), dict(self_reported=False), dict(human_reviewed=True)):
+        with pytest.raises(HTTPException):
+            prepare_checks(data.model_copy(update=change))
+
+
+@pytest.mark.parametrize("study", [[f"{i:032x}" for i in range(16)]], indirect=True)
+@pytest.mark.parametrize("lang", sorted(b.SELF_REPORT_LANGUAGES))
+def test_self_reported_public_and_pilot(study, monkeypatch, request, lang):
+    from app import store, research, preparation
+
+    @contextmanager
+    def isolated():
+        with b.transaction() as run:
+            yield run
+
+    monkeypatch.setattr(store, "connection", isolated)
+    monkeypatch.setattr(store, "execute", lambda run, sql, *args: run(sql, *args))
+    monkeypatch.setattr(store, "REMOTE", True)
+    ids = request.node.callspec.params["study"]
+    prefix = lang.upper() + "_"
+    monkeypatch.delenv(prefix + "OWNER_ROUND", raising=False)
+    with b.transaction() as run:
+        run("update experiments set language=?,source='audition'", lang + "-IN")
+        run("""insert into experiment_details(experiment_id,sentence_count,settings)
+            select id,1,'{}' from experiments""")
+    data = preparation.Manifest(language=lang, ids=ids, human_reviewed=False,
+                                per_listener=15, self_reported=True)
+    assert preparation.prepare(data) == {"count": 16}
+    with b.transaction() as run:
+        raw = run("select manifest from study_releases").fetchone()["manifest"]
+    pool = b.Study.model_validate_json(raw)
+    assert not pool.human_reviewed and pool.self_reported and not pool.checks
+    monkeypatch.setenv(prefix + "RELEASE", "public")
+    monkeypatch.setenv(prefix + "SHARING_APPROVED", "yes")
+    monkeypatch.setenv(prefix + "PHONE_VERIFIED", "yes")
+    digest = b.round_digest(pool)
+    monkeypatch.setenv(prefix + "OWNER_ROUND", digest)
+    code = v.PUBLIC_CODES[lang]
+    client = browser()
+    query = "?lang=" + code
+    state_url = "/api/state" + query
+    # Neither a pin nor a manual phone flag can publish a private selection.
+    assert client.get(state_url).status_code == 403
+    monkeypatch.setenv("MANAGED_LANGUAGES", lang)
+    with b.transaction() as run:
+        run("insert into study_publications values(?,?,false,1,'now')", lang, digest)
+    with monkeypatch.context() as changed:
+        changed.setenv(prefix + "OWNER_ROUND", "a" * 64)
+        assert client.get(state_url).status_code == 403
+    assert "Self-report" in client.get("/languages").text
+    summary, = preparation.release_summaries()
+    assert summary["self_reported"] and summary["check_count"] == 0
+    key = "p" * 32
+    monkeypatch.setenv(prefix + "PILOT_KEY", key)
+    for mode, invitation in (("pilot", key), ("public", "")):
+        client.headers["x-pilot"] = invitation
+        initial = client.get(state_url).json()
+        assert initial["self_reported"] == b.LANGUAGES[lang][0] and initial["total"] == 15
+        assert client.post("/api/join" + query, json=PROFILE).status_code == 422
+        profile = dict(PROFILE, understands=True, token=mode)
+        state = client.post("/api/join" + query, json=profile).json()
+        assert client.post("/api/check" + query, json=dict(step=state["step"], response="1")).status_code == 409
+        for i in range(15):
+            assert state["stage"] == "vote" and state["number"] == i + 1
+            assert state["protocol"] == 2 and "question" not in state
+            assert client.get(state_url).json()["step"] == state["step"]
+            assert client.get(state["audio"] + query).is_success
+            vote = dict(step=state["step"], emotion="unsure")
+            if i == 0:
+                assert client.post("/api/vote" + query, json=vote).status_code == 425
+            study[0] += 3
+            state = client.post("/api/vote" + query, json=vote).json()
+        assert state == {"stage": "done"}
+        with b.transaction() as run:
+            row = run("select passed_check, choices from listeners where cohort=?",
+                      v.round_key(mode, pool)).fetchone()
+            assert not row["passed_check"] and json.loads(row["choices"])[0]["self_reported"]
+    assert b.httpx.post.call_count == 2
+    assert preparation.pilot_progress()[0]["votes"] == 15
+    assert research.report()["total"]["votes"] == 0
+    assert not research.report()["takes"] and not research.report()["quality"]
+    for label in (lang, "self"):
+        result = research.report(label)
+        assert result["method"] == "self_reported" and result["total"]["votes"] == 15
+        assert result["total"]["listeners"] == 1 and len(result["takes"]) == 16
+        assert result["quality"][0]["sessions"] == 1
+        assert b"self_reported" in research.results(label, download="csv").body
+        assert b"self-reported" in research.results(label, download="md").body
+    with b.transaction() as run:
+        run("update listeners set quality_status='review'")
+    held, = research.report(lang)["held"]
+    assert not research.report()["held"]
+    research.decide(held["id"], "cleared")
+    assert research.report(lang)["total"]["votes"] == 15
+    preparation.change_availability(lang, preparation.Availability(paused=True, version=1))
+    assert browser().get(state_url).status_code == 423
+    preparation.change_availability(lang, preparation.Availability(paused=False, version=2))
+    assert browser().get(state_url).is_success

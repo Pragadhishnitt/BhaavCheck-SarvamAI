@@ -60,7 +60,7 @@ async function run(){
       const req=route.request(), path=req.url().split('/').at(-1)
       if(req.method()!=='GET') submissions.push(req.postDataJSON())
       const data={session:{owner:true},library,local:[],scenes:[],preparation:{
-        sources:[],drafts:[],invites:[],items:[],releases:[],enabled:[]
+        sources:[],drafts:[],invites:[],items:[],releases:[],enabled:[],self_report_languages:['bn','mr','gu','pa','od']
       },release:{count:12}}
       if(!(path in data))return route.fulfill({status:404})
       return route.fulfill({json:data[path]})
@@ -134,6 +134,14 @@ async function run(){
       assert.equal(await cards.locator('.record').count(),4)
       assert(await first.locator('.record').isEnabled())
     }
+    await page.selectOption('#releaseLang','bn-IN')
+    await page.check('#selfReportMode')
+    assert(!await page.isVisible('#checkedMode'))
+    await page.selectOption('#releaseLang','ta-IN')
+    assert(!await page.isVisible('#selfReportMode'))
+    assert(await page.isVisible('#checkedMode'))
+    await page.selectOption('#releaseLang','bn-IN')
+    assert(await page.isChecked('#selfReportMode'))
     await page.selectOption('#releaseLang','ta-IN')
     await page.locator('#checkSheet').setInputFiles(sheet)
     await page.getByText(/Older format loaded/).waitFor()
@@ -152,6 +160,9 @@ async function run(){
       await card.getByText('Stop',{exact:true}).waitFor()
       assert(await page.locator('#release').isDisabled())
     }
+    // This checked-study fixture contains 12 recordings. New rounds default to 15.
+    assert.equal(await page.inputValue('#roundSize'),'15')
+    await page.selectOption('#roundSize','12')
     await page.locator('#releaseItems').getByText('Select all').click()
     for(let i=0;i<4;i++){
       const card=cards.nth(i)

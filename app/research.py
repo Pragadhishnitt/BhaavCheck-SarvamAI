@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from statistics import mean
 from app.insights import confusion_brief
+from voter.ballot import SELF_REPORT_LANGUAGES
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Response
 from app import lab, store, studio
@@ -49,7 +50,8 @@ def score(votes):
     )
 
 
-def eligible(scene=None):
+def eligible(scene=None, *, self_reported=False):
+    prefix = "public-self-" if self_reported else "public-scene-" if scene else "public-study-"
     # Only completed, cleared public cohorts. Scene clips are never part of a study.
     return store.rows(
         """select v.*,l.first_language,l.device,l.voice_professional,l.study_language,
@@ -57,12 +59,13 @@ def eligible(scene=None):
         from votes v join listeners l on l.id=v.listener_id join clips c on c.id=v.clip_id
         join experiments e on e.id=c.experiment_id
         left join experiment_details d on d.experiment_id=e.id
-        where l.completed_at is not null and l.passed_check and l.quality_status='cleared'
+        where l.completed_at is not null and l.passed_check=? and l.quality_status='cleared'
         and substr(l.cohort,1,?)=? and l.study_language || '-IN'=e.language
         and coalesce(d.scene_id,'')=? and not e.is_mock and e.source in ('studio','audition')
         and c.active and c.status='ready'""",
-        13,
-        "public-scene-" if scene else "public-study-",
+        not self_reported,
+        len(prefix),
+        prefix,
         scene or "",
     )
 
@@ -76,10 +79,18 @@ def summarize(rows, key):
 
 def report(language="all", audience="all"):
     captured_at = datetime.now(timezone.utc).isoformat()
-    votes = eligible()
+    # Both aggregate choices deliberately select exactly one admission method.
+    self_reported = language == "self" or language in SELF_REPORT_LANGUAGES
+    if language == "self":
+        language = "all"
+    method = "self_reported" if self_reported else "listening_checks"
+    prefix = "public-self-" if self_reported else "public-study-"
+    votes = eligible(self_reported=self_reported)
 
     def keep(v):
         lang = v["study_language"]
+        if self_reported and lang not in SELF_REPORT_LANGUAGES:
+            return False
         first = v["first_language"].strip().casefold()
         native = first in [lang, lang + "-in", *NATIVE.get(lang, "").split()]
         return (language == "all" or lang == language) and {
@@ -112,17 +123,20 @@ def report(language="all", audience="all"):
     for c in clips:
         if c.pop("source") == "audition" and c["id"] not in published:
             continue
+        if (c["language"].split("-")[0] in SELF_REPORT_LANGUAGES) != self_reported:
+            continue
         if language != "all" and c["language"] != language + "-IN":
             continue
         cid = c.pop("id")
         c["sentence_count"] = sentences(c["sentence"])
-        takes.append({**c, **score(by_clip[cid])})
+        takes.append({**c, "method": method, **score(by_clip[cid])})
     delays = [c["latency_ms"] for c in takes if c["latency_ms"] is not None]
     quality = store.rows("""select study_language,quality_status,
         case when quality_status<>'pending' then reason end as reason,count(*) as sessions
-        from listeners where substr(cohort,1,13)='public-study-' group by 1,2,3""")
+        from listeners where substr(cohort,1,?)=? group by 1,2,3""", len(prefix), prefix)
     held = store.rows("""select id,study_language,early_attempts,reason from listeners
-        where quality_status='review' and completed_at is not null and passed_check""")
+        where quality_status='review' and completed_at is not null and passed_check=?
+        and substr(cohort,1,?)=?""", not self_reported, len(prefix), prefix)
     # Surface only supported comparisons, with counts beside the estimate.
     evidence = []
     for take in takes:
@@ -151,7 +165,8 @@ def report(language="all", audience="all"):
         ),
         takes=takes,
         quality=[q for q in quality if language in ("all", q["study_language"])],
-        held=held,
+        held=[h for h in held if language in ("all", h["study_language"])],
+        method=method,
         generation=dict(
             total=len(takes),
             errors=sum(c["status"] == "failed" for c in takes),
@@ -168,7 +183,9 @@ def report(language="all", audience="all"):
 def decide(sid: str, decision: Literal["cleared", "excluded"]):
     if not store.write(
         """update listeners set quality_status=?,reason=? where id=? and
-        quality_status='review' and passed_check and completed_at is not null""",
+        quality_status='review' and completed_at is not null and
+        ((passed_check and substr(cohort,1,13)='public-study-') or
+         (not passed_check and substr(cohort,1,12)='public-self-'))""",
         decision,
         "manual_" + decision + "_after_timing_review",
         sid,
@@ -183,11 +200,13 @@ def results(
     audience: Literal["all", "professional", "native", "other"] = "all",
     download: Literal["csv", "md", ""] = "",
 ):
-    if language != "all" and language not in NATIVE:
+    if language not in ("all", "self") and language not in NATIVE:
         raise HTTPException(422, "Unknown language.")
     r = report(language, audience)
     if not download:
         return r
+    description = ("Language understanding was self-reported. No scored listening test was used."
+                   if r["method"] == "self_reported" else "Listeners passed two comprehension questions.")
     buf = io.StringIO()
     if download == "csv":
         writer = csv.writer(buf)
@@ -205,7 +224,7 @@ def results(
             writer.writerow([safe(x) for x in row.values()])
     else:
         buf.write(
-            f"# BhaavCheck · {language} · {audience}\n\nSelf-selected listeners. Identity and attention are unverified. Only cleared, completed public studies are included. Uncertain responses count in the denominator. Under 10 votes is too few to conclude.\n"
+            f"# BhaavCheck · {language} · {audience}\n\n{description} Self-selected listeners. Identity and attention are unverified. Only cleared, completed public studies are included. Uncertain responses count in the denominator. Under 10 votes is too few to conclude.\n"
         )
         for key, rows in [
             ("Overall", [r["total"]]),
@@ -236,6 +255,6 @@ def results(
         buf.getvalue(),
         media_type="text/csv" if download == "csv" else "text/markdown",
         headers={
-            "Content-Disposition": f'attachment; filename="bhaavcheck.{download}"'
+            "Content-Disposition": f'attachment; filename="bhaavcheck-{r["method"]}.{download}"'
         },
     )

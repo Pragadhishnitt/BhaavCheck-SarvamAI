@@ -15,12 +15,14 @@
 | PostgreSQL and private storage | Keep selections, sessions and votes in tables and WAVs in object storage | [Migrations](../migrations/) and [storage setup](studio.md#use-supabase-storage) |
 | Local Results | Filter eligible votes and calculate distributions | [Reports](../app/research.py) and [confusion analysis](../app/insights.py) |
 
-A **take** is one generated recording. Several takes can share an experiment, wording and requested emotion. A **selection** is the saved pool of eligible material and human checks for one round. Each listener hears a subset. A **session** represents one attempt in a browser. Session counts cannot establish unique human identity.
+A **take** is one generated recording. Several takes can share an experiment, wording and requested emotion. A **selection** is the saved pool of eligible recordings and any required human checks for one round. Each listener hears a subset. A **session** represents one attempt in a browser. Session counts cannot establish unique human identity.
+
+Self-reported rounds have a separate session identity. They leave the comprehension flag false, even after completion. A missing check never switches a checked round to self-report. Study settings and the exact selection are fixed for each publication.
 
 ## From opening a link to saving a vote
 
 1. **Open the round.** The language picker lists available public rounds. Opening a link checks the current release. A returning listener with a valid session can resume the assigned step. The public share code identifies the language.
-2. **Join.** The server checks consent and the browser challenge, then assigns two different human prompts. Each requires a number or time. Both answers must be correct. The listener gets no per-question feedback that reveals the answer key.
+2. **Join.** The server requires consent and a browser challenge in both studies. In a self-reported round, it also requires explicit confirmation that the listener understands the language. It then assigns the first study clip. In a checked round, the server assigns two different human prompts. Each requires a number or time. Both answers must be correct. The listener gets no per-question feedback that reveals the answer key.
 3. **Listen.** The page offers Happy, Sad, Angry, Fear, Neutral and Can’t tell. The requested emotion, script, voice settings, take number and provider trace stay off the ballot. A replay plays the same recording. Optional quality flags accompany the answer.
 4. **Submit.** The server locks the session, checks the current step, verifies audio delivery and checks elapsed time. It records one vote for that session and clip. A second submission for the same step cannot create another vote.
 5. **Continue or finish.** The server saves the next assignment in the same transaction as the vote. After the last answer it marks the session complete and checks whether it needs quality review. [Results](studio.md#read-the-results) applies additional eligibility filters.
@@ -48,7 +50,7 @@ Older sessions keep the rules assigned when they joined. In particular, older lo
 | Situation | What happens |
 | --- | --- |
 | A compatible player finishes the second check or submits a nonfinal vote | The server commits the assignment, reads the newly assigned WAV and rechecks the current step before sending the audio and blind step information together. |
-| First checks, refresh, older players or an inline storage failure | The player receives the current step with a short-lived ticket and fetches that recording separately. The ticket is bound to the session and step. |
+| First self-reported clip, first checks, refresh, older players or an inline storage failure | The player receives the current step with a short-lived ticket and fetches that recording separately. The ticket is bound to the session and step. |
 | Connection drops during submission | The player checks the saved state. If the server advanced, it resumes that step. A retry cannot add another vote for the same clip. |
 | A clip becomes ineligible during retrieval | The delivery check blocks the audio. A failed fetch does not undo an already committed vote. |
 

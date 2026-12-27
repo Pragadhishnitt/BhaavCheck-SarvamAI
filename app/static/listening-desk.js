@@ -107,6 +107,8 @@ const listeningDesk=(()=>{
      $('#releaseLang').value=bank.language+'-IN'
      releasePool()
      $('[data-panel=launchPanel]').click()
+     $('#selfReportMode').checked=false
+     $('#selfReportMode').onchange()
      hosted.checked=true
      hosted.onchange()
     },'primary'))
@@ -116,6 +118,22 @@ const listeningDesk=(()=>{
      await refresh()
      message('Private link ready. Copy it when you are ready to share.')
     },'primary'))
+   }
+   if(desk?.self_report_languages?.includes(bank.language)){
+    const saved=desk.releases.find(r=>r.language===bank.language)
+    title.append(node('small',saved?.self_reported?'Self-reported round · Separate from this review':'Ready to prepare a self-reported pilot'))
+    tools.append(action(saved?.owner_clips?'View round':'Prepare self-reported pilot',()=>{
+     checkRecorder.pause()
+     $('#releaseLang').value=bank.language+'-IN'
+     releasePool()
+     $('[data-panel=launchPanel]').click()
+     if(!saved?.owner_clips){
+      $('#releasePool').value=''
+      $('#releasePool').onchange()
+      $('#selfReportMode').checked=true
+      $('#selfReportMode').onchange()
+     }
+    }))
    }
    for(const review of bank.history){
     const details=renderItems(review)

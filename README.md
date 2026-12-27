@@ -15,18 +15,25 @@ Listen to a voice without seeing the intended emotion. What do you hear?</p>
 
 ---
 
-BhaavCheck tests how well Sarvam’s text-to-speech model conveys emotion. Listeners hear a recording without seeing the requested emotion. Their votes show which feelings come through consistently and which ones get mistaken for each other.
+BhaavCheck tests how well Sarvam’s latest TTS model conveys emotion. Listeners hear a recording without seeing the requested emotion. Their votes show which feelings come through consistently and which ones get mistaken for each other.
 
 ## Try a round
 
 [English](https://bhaavcheck-voting.vercel.app/vote?lang=v7cs4r) · [Hindi](https://bhaavcheck-voting.vercel.app/vote?lang=h8q5wn) · [Tamil](https://bhaavcheck-voting.vercel.app/vote?lang=m7k4px) · [Telugu](https://bhaavcheck-voting.vercel.app/vote?lang=b3z6vt) · [Malayalam](https://bhaavcheck-voting.vercel.app/vote?lang=p4r9gy) · [Kannada](https://bhaavcheck-voting.vercel.app/vote?lang=j6xs3f)
 
-Each of these rounds has two listening checks followed by 15 different recordings. You may hear the same words more than once, spoken in different ways.
+These six rounds start with two listening questions.
+
+[Bengali](https://bhaavcheck-voting.vercel.app/vote?lang=z2q7md) · [Marathi](https://bhaavcheck-voting.vercel.app/vote?lang=n8vw2y) · [Gujarati](https://bhaavcheck-voting.vercel.app/vote?lang=k9fg4t) · [Punjabi](https://bhaavcheck-voting.vercel.app/vote?lang=w3yx8c) · [Odia](https://bhaavcheck-voting.vercel.app/vote?lang=d5sn6j)
+
+In these five exploratory rounds, listeners confirm they understand the spoken language. We report their results separately. The recordings were selected using automated audio checks and balanced sampling. Fluent speakers have yet to verify pronunciation.
+
+Each round has **15 different recordings**. You may hear the same words more than once, spoken in different ways.
+
 1. **[Choose a language](https://bhaavcheck-voting.vercel.app/languages)** you understand well. Headphones help. You won’t need an account or a microphone.
-2. **Listen to two human recordings.** Enter the number or time you hear in each one.
+2. **Confirm your language.** In a checked round, enter the number or time you hear in each of two human recordings. In a self-report round, confirm your understanding before starting.
 3. **Vote by ear.** Audio starts automatically when your browser allows it. Tap **Play** if needed. Choose an emotion or **Can’t tell** once you hear enough. You can replay a clip or turn off autoplay. You can also flag a robotic sound or a wrong word.
 
-Know another language? Select **Try another language** after your last vote. Each new round has its own listening checks. If you helped prepare or review a language, please skip its public round.
+Know another language? Select **Try another language** after your last vote. If you helped prepare or review a language, please skip its public round.
 
 ## What the votes tell us
 

@@ -16,6 +16,8 @@ function trace(c){
  },'link'))
  return line
 }
+const reviewedLabel=c=>c.notes?.startsWith('Owner-authorized bulk selection')?'Bulk approved':'Reviewed ✓'
+const auditionLabel=c=>c.reviewed?'Voice audition':'Private audition'
 const pending=c=>c.status==='ready' && c.active && !c.reviewed
 const issues=c=>[...c.flags,...c.warnings,c.error,c.stt_error,
   c.missing.length?'Missing: '+c.missing.join(' '):'',c.extra.length?'Extra: '+c.extra.join(' '):''].filter(Boolean)
@@ -295,7 +297,7 @@ function render(keepPlaying=false){
  }
  const batch=batches.get(selected),c=batch[0]
  const heading=node('div','','between')
- heading.append(node('span',voiceName(c.voice)+' · '+data.languages[c.language].name,'kicker'),node('span',c.source==='audition'?'Private audition':local(c)?'Local only':data.remote?'Private Supabase':'Local storage','pill'))
+ heading.append(node('span',voiceName(c.voice)+' · '+data.languages[c.language].name,'kicker'),node('span',c.source==='audition'?auditionLabel(c):local(c)?'Local only':data.remote?'Private Supabase':'Local storage','pill'))
  const text=node('h3',c.sentence)
  text.lang=c.language
  panel.append(heading,text)
@@ -313,8 +315,10 @@ function render(keepPlaying=false){
  const bar=node('div','','tools')
  for(const value of labels)bar.append(button(title(value),()=>{emotion=value;render()},value===emotion?'selected':''))
  panel.append(bar)
- if(c.comparison){
-  const other=clips.find(x=>x.comparison===c.comparison&&x.voice!==c.voice&&x.intended_emotion===emotion)
+ if(c.comparison||c.source==='audition'){
+  const other=clips.find(x=>x.voice!==c.voice&&x.intended_emotion===emotion&&
+   (c.comparison?x.comparison===c.comparison:
+    x.source==='audition'&&x.active&&x.status==='ready'&&x.language===c.language&&x.sentence===c.sentence))
   if(other)panel.append(button('Compare '+title(emotion)+' with '+voiceName(other.voice)+' →',()=>{
    stop();resetFilters();emotion=other.intended_emotion;selected=other.experiment_id;render()
   },'link'))
@@ -339,7 +343,7 @@ function render(keepPlaying=false){
    continue
   }
   const track=player(item)
-  const action=button(!item.active?'Inactive':item.reviewed?'Reviewed ✓':issues(item).length?'Flagged':'Review →',()=>openReview(item),'review'+(item.reviewed?' reviewed':''))
+  const action=button(!item.active?'Inactive':item.reviewed?reviewedLabel(item):issues(item).length?'Flagged':'Review →',()=>openReview(item),'review'+(item.reviewed?' reviewed':''))
   track.append(action)
   tracks.push(track)
   panel.append(track,trace(item))
@@ -392,12 +396,12 @@ function review(){
  }
  focusId=c.id
  const top=node('div','','between')
- top.append(node('span',title(c.intended_emotion)+' · '+voiceName(c.voice),'kicker'),node('small',!c.active?'Inactive':c.reviewed?'Reviewed':list.length+' left to review'))
+ top.append(node('span',title(c.intended_emotion)+' · '+voiceName(c.voice),'kicker'),node('small',!c.active?'Inactive':c.reviewed?reviewedLabel(c):list.length+' left to review'))
  box.append(top)
  if(c.source==='audition'){
   const name=data.languages[c.language]?.name||c.language
   const origin=data.languages[c.voice.split('_')[1]+'-IN']?.name
-  box.append(node('small',name+' · Private audition'+(origin?' · '+origin+' voice preset':'')))
+  box.append(node('small',name+' · '+auditionLabel(c)+(origin?' · '+origin+' voice preset':'')))
  }
  box.append(node('h3',c.sentence),player(c),trace(c))
  const details=node('details')
@@ -660,6 +664,9 @@ async function findings(){
   const metric=node('div','','panel');metric.append(node('small',heading),node('h2',String(value)));cards.append(metric)
  }
  box.replaceChildren(cards,node('p',r.total.votes?r.total.caution:'No eligible votes yet. Pilot responses, owner reviews and scenes stay separate.'))
+ if(r.method)box.prepend(node('p',r.method==='self_reported'?
+  'Self-reported language understanding · No scored checks. These votes are analysed separately.':
+  'Listening checks · Each included listener passed two questions.'))
  if(r.brief)researchBrief(box,r.brief)
  const summary=['group','listeners','votes','recognition','caution']
  if(r.evidence.length)table(box,'Takes to investigate · at least 10 votes',r.evidence,['request_id','language','intended_emotion','alternative','heard','recognition','listeners','votes','robotic','wrong_word'])

@@ -71,6 +71,12 @@ Use **Languages** to review translations and English back-translations with a fl
 
 For a language with verified hosted checks, choose **Use the four verified hosted listening checks** when preparing the round. Reuse the reviewed recordings. For an already published language, use its **Test on phone** button. Its selection is locked.
 
+### Self-reported rounds
+
+For Bengali, Marathi, Gujarati, Punjabi and Odia, **Prepare pilot** supports a separate exploratory study. Listeners explicitly confirm their understanding. No listening questions are scored. A pending review can continue independently. The **Bulk approved** label records owner permission after technical validation. It does not certify that anyone listened to the clip.
+
+Each of the five initial pools has 72 recordings from 12 scripts. A 15-clip round uses each script before repeating three in different emotions. Some voices speak across languages. Check pronunciation with fluent listeners and interpret any differences in the context of the voice mix.
+
 ### Record listening checks
 
 In the local owner Studio, open **Languages → Prepare pilot** and select the language. Load a private question sheet or enter the lines and questions manually. Include a whole number or clock time as the private answer. Use **Record**, **Stop** and playback on each card. Retake a line as needed. The browser creates a mono PCM WAV and stops at 30 seconds. Existing WAV uploads still work. Voters and invited reviewers never need microphone access.
@@ -93,13 +99,13 @@ Open **Languages → Prepare pilot**. A private selection stores the recordings 
 | **Resume** | Rechecks eligibility and reopens the same link with the same recordings. Listeners with a valid session can refresh to continue. |
 | **Refresh status** | Reloads the round status and private pilot counts. Use it if another tab changed the round. |
 
-For a phone test, complete both checks, try autoplay on and off, submit an emotion before the clip ends, replay another clip and refresh mid-round to check that your progress survives. Finish and verify the private pilot count. **Try another language** returns to the public picker. To test a second language privately, open its own **Test on phone** invitation in Studio.
+For a phone test, confirm your understanding or complete both checks as prompted. Try autoplay on and off, submit an emotion before the clip ends, replay another clip and refresh mid-round to check that your progress survives. Finish and verify the private pilot count. **Try another language** returns to the public picker. To test a second language privately, open its own **Test on phone** invitation in Studio.
 
 Pausing keeps the published selection locked. Prepare a separate release if you need to change the recordings or round size.
 
 ## Read the results
 
-Open [Results](http://127.0.0.1:8765/results) and select a **Study language** and **Listener group**. Study rounds contain 12 or 15 distinct recordings, so one completed session contributes several votes. Only completed public study sessions that passed the listening checks and cleared quality review count. Private pilots, owner reviews and scene votes stay separate.
+Open [Results](http://127.0.0.1:8765/results) and select a **Study language** and **Listener group**. Study rounds contain 12 or 15 distinct recordings, so one completed session contributes several votes. Completed, cleared public sessions count within their own study. **All · Listening checks** includes sessions that passed both questions. **All · Self-reported** shows the five exploratory languages. Selecting a single language opens its corresponding study. The CSV and findings exports identify the method. Keep the two sets of estimates separate. Private pilots, owner reviews and scene votes stay separate.
 
 1. **Read the counts first.** Check both listeners and votes for the group you are comparing. Treat groups with fewer than ten votes as too small for conclusions. First language and professional experience are self-reported and can overlap.
 2. **Read across a row of Intended emotion → heard emotion.** The matching column counts correct identifications. Divide it by all votes in that row to get recognition. **Can’t tell** contributes to the denominator. Robotic and wrong-word flags can accompany any answer and add no extra votes.
