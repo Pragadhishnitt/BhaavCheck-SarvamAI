@@ -67,6 +67,22 @@ Before a pool is ready, **Download private draft** saves the questions, answer k
 
 The project supports [Google FLEURS](https://huggingface.co/datasets/google/fleurs) human speech under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [Conneau et al.](https://arxiv.org/abs/2205.12446) describe the collection. Selected files are converted to mono PCM WAV and level adjusted. Each licensed check needs a fluent review matched to the recording, question and answer. The listener sees the credit on the check. The study excludes these clips from emotion recognition scores.
 
+### Test and manage a round
+
+Open **Languages → Prepare pilot**. A private selection stores the recordings and checks for a language. Publishing a round requires a separate release step. Registered rounds appear under **Public voting**.
+
+| Action | What happens |
+| --- | --- |
+| **Test on phone** | Opens a private QR code and copy option when testing is configured. Scan it to exercise the full round. Test votes stay out of public results. |
+| **Copy link** | Copies the public ballot URL. Share it with eligible listeners. |
+| **Pause** | Removes that language from the picker and blocks new public answers, including those from sessions in progress. Saved answers are kept. |
+| **Resume** | Rechecks eligibility and reopens the same link with the same recordings. Listeners with a valid session can refresh to continue. |
+| **Refresh status** | Reloads the round status and private pilot counts. Use it if another tab changed the round. |
+
+For a phone test, complete both checks, replay a clip and refresh mid-round to check that your progress survives. Finish and verify the private pilot count. **Try another language** returns to the public picker. To test a second language privately, open its own **Test on phone** invitation in Studio.
+
+Pausing keeps the published selection locked. Prepare a separate release if you need to change the recordings or round size.
+
 ## Read the results
 
 Open [Results](http://127.0.0.1:8765/results) to compare vote counts, emotion mix-ups and differences between takes. Study rounds contain 12 or 15 distinct AI recordings. Recognition divides matching votes by all eligible votes, including **Can’t tell**. Owner reviews, private pilots, incomplete rounds and scene votes are excluded.
