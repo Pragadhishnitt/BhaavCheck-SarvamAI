@@ -11,7 +11,7 @@ from app.insights import confusion_brief
 from voter.ballot import SELF_REPORT_LANGUAGES
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Response
-from app import lab, store, studio
+from app import lab, store, studio, evidence as analysis
 from html import escape
 
 router = APIRouter()
@@ -51,23 +51,59 @@ def score(votes):
 
 
 def eligible(scene=None, *, self_reported=False):
-    prefix = "public-self-" if self_reported else "public-scene-" if scene else "public-study-"
+    sql, args = eligible_query(scene, self_reported=self_reported)
+    return store.rows(sql, *args)
+
+
+def eligible_query(
+    scene=None, *, self_reported=False, extended=False, language="all", counts=False
+):
+    prefix = (
+        "public-self-"
+        if self_reported
+        else "public-scene-" if scene else "public-study-"
+    )
     # Only completed, cleared public cohorts. Scene clips are never part of a study.
-    return store.rows(
-        """select v.*,l.first_language,l.device,l.voice_professional,l.study_language,
-        c.intended_emotion,e.language,e.voice,e.sentence,d.pair_group,d.sentence_count
-        from votes v join listeners l on l.id=v.listener_id join clips c on c.id=v.clip_id
+    extra = (
+        """
+        l.cohort,case when row_number() over (partition by v.listener_id)=1 then l.choices end as choices,
+        l.completed_at,c.take_no,c.duration,c.experiment_id,c.model,c.request_id,
+        d.settings,review.reviewed,case when substr(review.notes,1,31)='Owner-authorized bulk selection' then 1 else 0 end as bulk,
+        source.group_id as translation,cue.prediction,
+    """
+        if extended
+        else ""
+    )
+    joins = (
+        """
+        left join clip_reviews review on review.clip_id=c.id
+        left join study_drafts source on source.id=d.draft_id and source.revision=d.revision
+        left join text_cues cue on cue.language=e.language and cue.sentence=e.sentence
+    """
+        if extended
+        else ""
+    )
+    columns = (
+        "l.study_language, count(*) as total"
+        if counts
+        else f"""{extra} v.*,l.first_language,l.device,l.voice_professional,l.study_language,
+        c.intended_emotion,e.language,e.voice,e.sentence,d.pair_group,d.sentence_count"""
+    )
+    sql = f"""select {columns} from votes v join listeners l on l.id=v.listener_id join clips c on c.id=v.clip_id
         join experiments e on e.id=c.experiment_id
         left join experiment_details d on d.experiment_id=e.id
+        {joins}
         where l.completed_at is not null and l.passed_check=? and l.quality_status='cleared'
         and substr(l.cohort,1,?)=? and l.study_language || '-IN'=e.language
         and coalesce(d.scene_id,'')=? and not e.is_mock and e.source in ('studio','audition')
-        and c.active and c.status='ready'""",
-        not self_reported,
-        len(prefix),
-        prefix,
-        scene or "",
-    )
+        and c.active and c.status='ready'"""
+    args = (not self_reported, len(prefix), prefix, scene or "")
+    if language != "all":
+        sql += " and l.study_language=?"
+        args += (language,)
+    if counts:
+        sql += " group by l.study_language"
+    return sql, args
 
 
 def summarize(rows, key):
@@ -77,7 +113,10 @@ def summarize(rows, key):
     return [{"group": k, **score(group)} for k, group in sorted(groups.items())]
 
 
-def report(language="all", audience="all"):
+def report(
+    language="all", audience="all", *, protocol="all", cohort="all", workbench=False
+):
+    selection = language
     captured_at = datetime.now(timezone.utc).isoformat()
     # Both aggregate choices deliberately select exactly one admission method.
     self_reported = language == "self" or language in SELF_REPORT_LANGUAGES
@@ -85,7 +124,47 @@ def report(language="all", audience="all"):
         language = "all"
     method = "self_reported" if self_reported else "listening_checks"
     prefix = "public-self-" if self_reported else "public-study-"
-    votes = eligible(self_reported=self_reported)
+    clips_sql = """select c.id,c.request_id,c.status,c.latency_ms,c.duration,c.take_no,
+        c.intended_emotion,c.error,c.warnings,c.missing_words_flag,c.stt_error,
+        e.language,e.voice,e.id as experiment,e.source,e.sentence,t.prediction,t.probabilities,d.pair_group
+        from clips c join experiments e on e.id=c.experiment_id
+        left join experiment_details d on d.experiment_id=e.id
+        left join text_cues t on t.language=e.language and t.sentence=e.sentence
+        where not e.is_mock and e.source in ('studio','audition') and d.scene_id is null"""
+    clip_args = ()
+    if language != "all":
+        clips_sql += " and e.language=?"
+        clip_args = (language + "-IN",)
+    clips_sql += " order by e.created_at desc,c.intended_emotion,c.take_no"
+    queries = dict(
+        votes=eligible_query(
+            self_reported=self_reported, extended=True, language=language
+        ),
+        clips=(clips_sql, clip_args),
+        inventory="select r.language,r.manifest,p.paused from study_releases r join study_publications p on p.language=r.language order by r.language",
+        quality=(
+            """select study_language,quality_status,
+        case when quality_status<>'pending' then reason end as reason,count(*) as sessions
+        from listeners where substr(cohort,1,?)=? group by 1,2,3""",
+            (len(prefix), prefix),
+        ),
+        held=(
+            """select id,study_language,early_attempts,reason from listeners
+        where quality_status='review' and completed_at is not null and passed_check=?
+        and substr(cohort,1,?)=?""",
+            (not self_reported, len(prefix), prefix),
+        ),
+    )
+    if workbench:
+        queries["checked"] = eligible_query(counts=True)
+        queries["self"] = eligible_query(counts=True, self_reported=True)
+    batches = store.snapshot(**queries)
+    votes = batches["votes"]
+    # Transfer the full ballot descriptor once per session, restoring identical
+    # evidence tuples before filtering or hashing. All rows share one snapshot.
+    ballots = {v["listener_id"]: v["choices"] for v in votes if v["choices"] is not None}
+    for v in votes:
+        v["choices"] = ballots[v["listener_id"]]
 
     def keep(v):
         lang = v["study_language"]
@@ -93,6 +172,8 @@ def report(language="all", audience="all"):
             return False
         first = v["first_language"].strip().casefold()
         native = first in [lang, lang + "-in", *NATIVE.get(lang, "").split()]
+        v["native"] = native
+        v["protocol"] = analysis.protocol(v)
         return (language == "all" or lang == language) and {
             "all": True,
             "native": native,
@@ -100,25 +181,39 @@ def report(language="all", audience="all"):
             "professional": v["voice_professional"],
         }[audience]
 
-    votes = [v for v in votes if keep(v)]
+    if workbench:
+        # Overall language index is independent of filters. Never pool the two methods.
+        index = Counter(
+            {
+                v["study_language"]: v["total"]
+                for key in ("self", "checked")
+                for v in batches[key]
+                if (v["study_language"] in SELF_REPORT_LANGUAGES) == (key == "self")
+            }
+        )
+    votes = [
+        v
+        for v in votes
+        if (v["study_language"] in SELF_REPORT_LANGUAGES) == self_reported and keep(v)
+    ]
+    rounds = sorted({analysis.cohort(v) for v in votes})
+    votes = [
+        v
+        for v in votes
+        if (cohort == "all" or analysis.cohort(v) == cohort)
+        and protocol in ("all", v["protocol"])
+    ]
     by_clip = defaultdict(list)
     for v in votes:
         by_clip[v["clip_id"]].append(v)
-    clips = store.rows(
-        """select c.id,c.request_id,c.status,c.latency_ms,c.duration,c.take_no,
-        c.intended_emotion,c.error,c.warnings,c.missing_words_flag,c.stt_error,
-        e.language,e.voice,e.id as experiment,e.source,e.sentence,t.prediction,t.probabilities,d.pair_group
-        from clips c join experiments e on e.id=c.experiment_id
-        left join experiment_details d on d.experiment_id=e.id
-        left join text_cues t on t.language=e.language and t.sentence=e.sentence
-        where not e.is_mock and e.source in ('studio','audition') and d.scene_id is null
-        order by e.created_at desc,c.intended_emotion,c.take_no"""
-    )
-    published = {
-        cid for row in store.rows(
-            "select r.manifest from study_releases r join study_publications p on p.language=r.language"
-        ) for cid in json.loads(row["manifest"])["clips"]
+    clips = batches["clips"]
+    inventory = {
+        row["language"]: dict(
+            clips=json.loads(row["manifest"])["clips"], paused=row["paused"]
+        )
+        for row in batches["inventory"]
     }
+    published = {cid for r in inventory.values() for cid in r["clips"]}
     takes = []
     for c in clips:
         if c.pop("source") == "audition" and c["id"] not in published:
@@ -131,12 +226,8 @@ def report(language="all", audience="all"):
         c["sentence_count"] = sentences(c["sentence"])
         takes.append({**c, "method": method, **score(by_clip[cid])})
     delays = [c["latency_ms"] for c in takes if c["latency_ms"] is not None]
-    quality = store.rows("""select study_language,quality_status,
-        case when quality_status<>'pending' then reason end as reason,count(*) as sessions
-        from listeners where substr(cohort,1,?)=? group by 1,2,3""", len(prefix), prefix)
-    held = store.rows("""select id,study_language,early_attempts,reason from listeners
-        where quality_status='review' and completed_at is not null and passed_check=?
-        and substr(cohort,1,?)=?""", not self_reported, len(prefix), prefix)
+    quality = batches["quality"]
+    held = batches["held"]
     # Surface only supported comparisons, with counts beside the estimate.
     evidence = []
     for take in takes:
@@ -175,7 +266,32 @@ def report(language="all", audience="all"):
             latency=round(mean(delays)) if delays else None,
         ),
     )
-    result["brief"] = confusion_brief(result["confusion"], language, audience, captured_at)
+    result["brief"] = confusion_brief(
+        result["confusion"], language, audience, captured_at
+    )
+    if workbench:
+        scoped = {
+            k: r
+            for k, r in inventory.items()
+            if (k in SELF_REPORT_LANGUAGES) == self_reported and language in ("all", k)
+        }
+        scope = dict(
+            language=selection,
+            audience=audience,
+            protocol=protocol,
+            cohort=cohort,
+            method=method,
+        )
+        result["workbench"] = analysis.build(votes, scoped, scope, rounds, captured_at)
+        result["workbench"]["index"] = [
+            dict(
+                language=k,
+                votes=index[k],
+                checked=k not in SELF_REPORT_LANGUAGES,
+                published=k in inventory,
+            )
+            for k in NATIVE
+        ]
     return json.loads(studio.clean(json.dumps(result, ensure_ascii=False)))
 
 
@@ -199,17 +315,33 @@ def results(
     language: str = "all",
     audience: Literal["all", "professional", "native", "other"] = "all",
     download: Literal["csv", "md", ""] = "",
+    protocol: Literal["all", "legacy", "2"] = "all",
+    cohort: str = "all",
+    workbench: bool = False,
 ):
     if language not in ("all", "self") and language not in NATIVE:
         raise HTTPException(422, "Unknown language.")
-    r = report(language, audience)
+    if not re.fullmatch("all|[a-f0-9]{20}", cohort):
+        raise HTTPException(422, "Invalid round.")
+    r = report(
+        language,
+        audience,
+        protocol=protocol,
+        cohort=cohort,
+        workbench=workbench and not download,
+    )
     if not download:
         return r
-    description = ("Language understanding was self-reported. No scored listening test was used."
-                   if r["method"] == "self_reported" else "Listeners passed two comprehension questions.")
+    description = (
+        "Language understanding was self-reported. No scored listening test was used."
+        if r["method"] == "self_reported"
+        else "Listeners passed two comprehension questions."
+    )
     buf = io.StringIO()
     if download == "csv":
         writer = csv.writer(buf)
+        for take in r["takes"]:
+            take.update(protocol=protocol, cohort=cohort, audience=audience)
 
         def safe(x):
             return (
@@ -224,7 +356,7 @@ def results(
             writer.writerow([safe(x) for x in row.values()])
     else:
         buf.write(
-            f"# BhaavCheck · {language} · {audience}\n\n{description} Self-selected listeners. Identity and attention are unverified. Only cleared, completed public studies are included. Uncertain responses count in the denominator. Under 10 votes is too few to conclude.\n"
+            f"# BhaavCheck · {language} · {audience} · protocol {protocol} · round {cohort}\n\n{description} Self-selected listeners. Identity and attention are unverified. Only cleared, completed public studies are included. Uncertain responses count in the denominator. Under 10 votes is too few to conclude.\n"
         )
         for key, rows in [
             ("Overall", [r["total"]]),

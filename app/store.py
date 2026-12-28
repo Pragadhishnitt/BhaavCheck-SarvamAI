@@ -3,11 +3,12 @@
 import os
 import logging
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
+from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -80,6 +81,22 @@ def execute(db, sql, *args):
 def rows(sql, *args):
     with connection() as db:
         return [dict(row) for row in execute(db, sql, *args)]
+
+
+def snapshot(**queries):
+    """Read independent SELECTs in a single snapshot, pipelined on PostgreSQL."""
+    with connection() as db:
+        remote = isinstance(db, Connection)
+        with db.pipeline() if remote else nullcontext():
+            if remote:
+                db.execute("set transaction isolation level repeatable read read only")
+            elif isinstance(db, sqlite3.Connection) and not db.in_transaction:
+                db.execute("begin")
+            cursors = {}
+            for name, query in queries.items():
+                sql, args = (query, ()) if isinstance(query, str) else query
+                cursors[name] = execute(db, sql, *args)
+        return {name: [dict(row) for row in cur] for name, cur in cursors.items()}
 
 
 def write(sql, *args):
