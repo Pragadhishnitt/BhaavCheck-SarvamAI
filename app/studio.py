@@ -163,22 +163,29 @@ def check_translation(row, status):
 
 
 def create(
-    data, source="studio", imported=None, *, db=None, comparison=None, audition_voices=()
+    data,
+    source="studio",
+    imported=None,
+    *,
+    db=None,
+    comparison=None,
+    audition_voices=(),
 ):
     if not data.live:
         raise HTTPException(422, "Studio only accepts confirmed live batches.")
     # Only the private batch runner can supply explicit audition pairs.
     if source == "audition":
-        if imported is not None or data.scene_id or data.draft_id or (
-            data.language, data.voice
-        ) not in audition_voices:
+        if (
+            imported is not None
+            or data.scene_id
+            or data.draft_id
+            or (data.language, data.voice) not in audition_voices
+        ):
             raise HTTPException(422, "Unapproved audition pair.")
         allowed = [data.voice]
     else:
         allowed = voices(data.language)
-    if data.voice not in allowed or len(set(data.emotions)) != len(
-        data.emotions
-    ):
+    if data.voice not in allowed or len(set(data.emotions)) != len(data.emotions):
         raise HTTPException(422, "Check voice or repeated emotions.")
     if imported is None and (
         not enabled("TTS")
@@ -372,14 +379,28 @@ def one(cid):
     return rows[0]
 
 
+# Never fetch tagged text, storage paths or raw attempt history for the browser.
+LIBRARY_SELECT = SELECT.replace(
+    "c.*",
+    """c.id,c.experiment_id,c.intended_emotion,c.take_no,
+ c.char_count,c.model,c.sdk_version,c.status,c.active,c.duration,c.latency_ms,c.request_id,
+ c.warnings,c.error,c.transcript,c.stt_error,c.missing_words_flag""",
+)
+LIBRARY_ORDER = "order by e.created_at desc,c.intended_emotion,c.take_no"
+LIBRARY_QUERY = LIBRARY_SELECT + "where not e.is_mock " + LIBRARY_ORDER
+
+
 def library(eid=None):
-    query = SELECT + "where not e.is_mock "
     if eid:
-        query += "and e.id=? "
-    rows = store.rows(
-        query + "order by e.created_at desc,c.intended_emotion,c.take_no",
-        *([eid] if eid else []),
-    )
+        return library_rows(
+            store.rows(
+                LIBRARY_SELECT + "where not e.is_mock and e.id=? " + LIBRARY_ORDER, eid
+            )
+        )
+    return library_rows(store.rows(LIBRARY_QUERY))
+
+
+def library_rows(rows):
     for r in rows:
         settings = json.loads(r.pop("settings") or "{}")
         r["per_sentence"] = settings.get("per_sentence", False)

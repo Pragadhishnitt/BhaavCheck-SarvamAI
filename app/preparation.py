@@ -425,16 +425,17 @@ def revoke(digest: str):
     return {}
 
 
-def release_summaries(*, include_private=False):
+RELEASES_SQL = """select r.language,r.updated_at,r.manifest,p.round_digest,p.paused,p.version
+        from study_releases r left join study_publications p on p.language=r.language
+        order by r.language"""
+
+
+def release_summaries(*, include_private=False, rows=None):
     # Keep the answer key and private object IDs out of the dashboard response.
     summaries = []
     from voter.main import PUBLIC_CODES
 
-    for row in store.rows(
-        """select r.language,r.updated_at,r.manifest,p.round_digest,p.paused,p.version
-        from study_releases r left join study_publications p on p.language=r.language
-        order by r.language"""
-    ):
+    for row in (store.rows(RELEASES_SQL) if rows is None else rows):
         raw = row.pop("manifest")
         digest = row.pop("round_digest")
         if not digest:
@@ -518,10 +519,7 @@ def change_availability(language: str, data: Availability):
     return {"paused": data.paused, "version": data.version + 1}
 
 
-def pilot_progress():
-    """All private study pilots by language. Exclude public and scene sessions."""
-    return store.rows(
-        """select study_language as language, count(*) as joined,
+PILOT_SQL = """select study_language as language, count(*) as joined,
         sum(case when passed_check then 1 else 0 end) as passed,
         sum(case when completed_at is not null then 1 else 0 end) as finished,
         sum(case when reason='comprehension' and quality_status='excluded'
@@ -531,7 +529,11 @@ def pilot_progress():
         from listeners l where substr(cohort,1,12)='pilot-study-'
         or substr(cohort,1,11)='pilot-self-'
         group by study_language order by study_language"""
-    )
+
+
+def pilot_progress():
+    """All private study pilots by language. Exclude public and scene sessions."""
+    return store.rows(PILOT_SQL)
 
 
 def pilot_key(language):
@@ -566,7 +568,7 @@ def phone_pilot(language: str):
     }
 
 
-def studio_drafts(*, pending_only=False):
+def drafts_sql(*, pending_only=False):
     """Derive the queue from current approvals and real batches, including older drafts."""
     sql = f"""
         select d.*, s.reference_text,
@@ -580,7 +582,12 @@ def studio_drafts(*, pending_only=False):
     """
     if pending_only:
         sql += " where d.english_reviewed and trim(d.back_translation)<>''"
-    rows = store.rows(sql + " order by s.created_at desc, d.language, d.id")
+    return sql + " order by s.created_at desc, d.language, d.id"
+
+
+def studio_drafts(*, pending_only=False, rows=None):
+    if rows is None:
+        rows = store.rows(drafts_sql(pending_only=pending_only))
     for row in rows:
         row["pending_creation"] = bool(
             row["english_reviewed"] and row["back_translation"].strip() and not row["has_batch"]
@@ -592,24 +599,24 @@ def studio_drafts(*, pending_only=False):
 
 @router.get("/preparation")
 def preparation():
+    batches=store.snapshot(
+        sources="select * from study_sources order by created_at desc",
+        drafts=drafts_sql(),
+        invites="select * from review_invites order by created_at desc",
+        items="select * from review_items order by decided_at desc",
+        releases=RELEASES_SQL, pilots=PILOT_SQL)
     return json.loads(
         studio.clean(
             json.dumps(
                 dict(
-                    sources=store.rows(
-                        "select * from study_sources order by created_at desc"
-                    ),
-                    drafts=studio_drafts(),
-                    invites=store.rows(
-                        "select * from review_invites order by created_at desc"
-                    ),
-                    items=store.rows(
-                        "select * from review_items order by decided_at desc"
-                    ),
-                    releases=release_summaries(include_private=True),
+                    sources=batches["sources"],
+                    drafts=studio_drafts(rows=batches["drafts"]),
+                    invites=batches["invites"],
+                    items=batches["items"],
+                    releases=release_summaries(include_private=True,rows=batches["releases"]),
                     self_report_languages=sorted(SELF_REPORT_LANGUAGES),
                     pilots=[lang for lang in LANGUAGES if pilot_key(lang)],
-                    pilot_counts=pilot_progress(),
+                    pilot_counts=batches["pilots"],
                     enabled=[
                         k for k in ("MAYURA", "PRISM", "CHAT") if studio.enabled(k)
                     ],

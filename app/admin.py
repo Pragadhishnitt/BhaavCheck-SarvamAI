@@ -4,9 +4,11 @@ import time
 from collections import defaultdict, deque
 from threading import Lock
 
-from app import voices
+from app import voices, dictate, archive
+from app.research_agent import routes as agent_routes
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse
 
 from app import (
     listening,
@@ -89,11 +91,58 @@ def local_library():
     )
 
 
+# The single-owner UI can reuse a recent, sanitized response across page reloads.
+# Explicit refresh and normal API requests always read through. No disk/HTTP cache.
+_library_lock = Lock()
+_library_fetch = Lock()
+_library_version = 0
+_library_cache = None
+
+
+def invalidate_library():
+    global _library_version, _library_cache
+    with _library_lock:
+        _library_version += 1
+        _library_cache = None
+
+
 @private.get("/library")
+def library_view(request: Request):
+    return library_response(recent=request.headers.get("X-Studio-View") == "recent")
+
+
+def library_response(*, recent):
+    global _library_cache
+    # Coalesce a simultaneous sign-in and optional startup read. Writes can still
+    # invalidate an in-flight snapshot without waiting for the remote query.
+    with _library_fetch:
+        with _library_lock:
+            version = _library_version
+            if (
+                store.REMOTE
+                and recent
+                and _library_cache
+                and time.monotonic() < _library_cache[0]
+            ):
+                return Response(_library_cache[1], media_type="application/json")
+        response = JSONResponse(library())
+        with _library_lock:
+            if store.REMOTE and version == _library_version:
+                _library_cache = (time.monotonic() + 45, response.body)
+        return response
+
+
 def library():
+    batch = store.snapshot(
+        clips=studio.LIBRARY_QUERY, drafts=preparation.drafts_sql(pending_only=True)
+    )
+    clips = studio.library_rows(batch["clips"])
+    archive.annotate(clips)
     return {
-        "clips": studio.library(),
-        "pending_creation": preparation.studio_drafts(pending_only=True),
+        "clips": clips,
+        "pending_creation": preparation.studio_drafts(
+            pending_only=True, rows=batch["drafts"]
+        ),
         "voices": studio.voices("ta-IN"),
         "languages": {
             key: {
@@ -109,9 +158,21 @@ def library():
         "flags": studio.FLAGS,
         "tts": studio.enabled("TTS") and bool(lab.MODEL),
         "stt": studio.enabled("STT"),
+        "dictate": studio.enabled("DICTATE"),
+        "research": studio.enabled("CHAT") and studio.enabled("RESEARCH"),
         "remote": store.REMOTE,
         "importable": not store.REMOTE and (lab.DATA / "live/latest.json").exists(),
     }
+
+
+class Restore(BaseModel, extra="forbid"):
+    request_id: str = Field(min_length=1, max_length=512)
+
+
+@private.post("/archive/{cid}/restore")
+def restore(cid: str, data: Restore):
+    archive.restore(cid, data.request_id)
+    return {}
 
 
 @private.post("/experiments")
@@ -195,4 +256,6 @@ private.include_router(listening.router)
 private.include_router(scenes.router)
 private.include_router(preparation.router)
 private.include_router(research.router)
+private.include_router(agent_routes.router)
+private.include_router(dictate.router)
 router.include_router(private)
