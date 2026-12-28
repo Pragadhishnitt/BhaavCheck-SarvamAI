@@ -1,0 +1,171 @@
+"""Standalone aggregate dashboard. No dependency on Studio or voter configuration."""
+
+from datetime import datetime, timezone
+import hashlib, json, os, secrets, threading, time
+from pathlib import Path
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+import psycopg
+from psycopg.rows import dict_row
+
+STATIC = Path(__file__).resolve().parent / "static"
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.mount("/static", StaticFiles(directory=STATIC))
+LANGUAGES = dict(
+    ta="Tamil",
+    hi="Hindi",
+    en="English",
+    te="Telugu",
+    ml="Malayalam",
+    kn="Kannada",
+    bn="Bengali",
+    mr="Marathi",
+    gu="Gujarati",
+    pa="Punjabi",
+    od="Odia",
+)
+EMOTIONS = ("happy", "sad", "angry", "fear", "neutral")
+lock = threading.Lock()
+cache = {}
+
+
+@app.middleware("http")
+async def private(request, call_next):
+    response = await call_next(request)
+    response.headers.update(
+        {
+            "Cache-Control": "private, no-store",
+            "X-Robots-Tag": "noindex, nofollow",
+            "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+        }
+    )
+    return response
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+def query(mode):
+    with psycopg.connect(
+        os.environ["REPORTING_URL"],
+        row_factory=dict_row,
+        connect_timeout=5,
+        prepare_threshold=None,
+        sslmode="require",
+    ) as db:
+        db.execute("set transaction read only")
+        db.execute("set local statement_timeout='5s'")
+        # Fail closed if a credential can see raw study data or the other endpoint.
+        result = db.execute(
+            """select has_table_privilege(current_user,'public.votes','SELECT')
+            or has_table_privilege(current_user,'public.listeners','SELECT')
+            or has_function_privilege(current_user,%s,'EXECUTE') as excessive""",
+            (
+                (
+                    "bc_reporting.judge()"
+                    if mode == "progress"
+                    else "bc_reporting.progress()"
+                ),
+            ),
+        ).fetchone()
+        if result["excessive"]:
+            raise PermissionError
+        sql = (
+            "select * from bc_reporting.progress()"
+            if mode == "progress"
+            else "select * from bc_reporting.judge()"
+        )
+        return db.execute(sql).fetchall()
+
+
+def approved():
+    # Explicit projection from separately approved Studio exports. Never echo free text.
+    output = []
+    for x in json.loads(os.environ.get("APPROVED_RESULTS", "[]")):
+        assert_fields = (
+            x["language"] in LANGUAGES
+            and x["target"] in EMOTIONS
+            and x["design"]
+            in ("contrast", "repeat", "voice", "wording", "coverage", "length")
+            and x["version"] == 1
+            and x["protocol"] in ("all", "2", "legacy")
+            and x["audience"] == "all"
+            and x["method"]
+            == (
+                "self_reported"
+                if x["language"] in ("bn", "mr", "gu", "pa", "od")
+                else "listening_checks"
+            )
+        )
+        key = x["snapshot"]
+        if (
+            not assert_fields
+            or len(key) != 20
+            or any(c not in "abcdef0123456789" for c in key)
+        ):
+            raise ValueError
+        row = next(r for r in x["matrix"] if r["target"] == x["target"])
+        n, s, c = row["votes"], row["sessions"], row.get("confused")
+        if not all(type(i) == int for i in (n, s, c)) or not (
+            5 <= s <= n and 5 <= c <= n - 5
+        ):
+            raise ValueError
+        output.append(
+            dict(
+                snapshot=key,
+                date=datetime.fromisoformat(x["captured"]).date().isoformat(),
+                lang=x["language"],
+                protocol=x["protocol"],
+                target=x["target"],
+                votes=n,
+                sessions=s,
+                confused=c,
+                design=x["design"],
+            )
+        )
+    return output
+
+
+@app.get("/api/results")
+def read(authorization: str = Header(default="")):
+    mode = os.environ.get("DASHBOARD_MODE")
+    if mode not in ("progress", "judge"):
+        raise HTTPException(503, "Dashboard unavailable")
+    if mode == "judge":
+        hashes = os.environ.get("JUDGE_INVITE_HASHES", "").split(",")
+        token = authorization.removeprefix("Bearer ")
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        if (
+            not authorization.startswith("Bearer ")
+            or len(token) < 32
+            or not any(
+                secrets.compare_digest(digest, h.strip())
+                for h in hashes
+                if h.isascii() and len(h.strip()) == 64
+            )
+        ):
+            raise HTTPException(401, "Invitation required")
+    with lock:
+        if mode in cache and time.monotonic() - cache[mode][0] < 25:
+            return cache[mode][1]
+        try:
+            rows = query(mode)
+            data = dict(
+                mode=mode,
+                languages=LANGUAGES,
+                captured=datetime.now(timezone.utc).isoformat(),
+                rows=rows,
+            )
+            if mode == "judge":
+                data["approved"] = approved()
+            cache[mode] = (time.monotonic(), data)
+            return data
+        except Exception:
+            return JSONResponse(
+                {"detail": "Report temporarily unavailable"}, status_code=503
+            )

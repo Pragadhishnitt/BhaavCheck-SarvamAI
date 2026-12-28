@@ -1,0 +1,6 @@
+*{box-sizing:border-box}body{max-width:1050px;margin:auto;background:#faf7f1;color:#212340;font:16px/1.5 system-ui;padding:20px}
+header{display:flex;align-items:center;gap:15px;flex-wrap:wrap;border-bottom:1px solid #dedbce;padding-bottom:15px}strong{font-size:22px;margin-right:auto}strong:before{content:'ıIı';color:white;background:#db4915;padding:4px 8px;border-radius:11px;margin-right:10px}
+h1{font:normal clamp(38px,6vw,64px)/1.05 Georgia;letter-spacing:-.04em;margin-bottom:16px}h2{margin:28px 0 12px;font:normal 28px Georgia}
+p,small,header span{color:#555c74}button,input,select{background:white;color:inherit;font:inherit;border:1px solid #d7d3c8;border-radius:10px;padding:8px 12px}button{cursor:pointer}button:hover{background:#fce5cf}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}article{min-width:0;padding:18px;background:#fffefa;border:1px solid #e5dfd4;border-radius:16px}
+b{display:block;font:normal 30px Georgia;margin:8px 0}progress{width:100%;accent-color:#10745e}summary{cursor:pointer}small{display:block;overflow-wrap:anywhere}
