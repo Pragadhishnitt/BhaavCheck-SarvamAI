@@ -1,0 +1,92 @@
+"""Launch a one-use loopback server with disposable SQLite and Playwright's microphone."""
+
+import os, secrets, socket, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+import uvicorn
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app import store, lab, studio, dictate
+from app.main import app
+from test_evidence import events
+from types import SimpleNamespace
+
+
+def seed():
+    with store.connection() as db:
+        for n in range(24):
+            db.execute(
+                """insert into listeners(id,study_language,cohort,nickname,first_language,device,voice_professional,
+               created_at,challenge_hash,passed_check,quality_status,completed_at,step,choices)
+               values(?,'ta','public-study-a','test','ta','speaker',0,1,?,1,'cleared',42,?,'[]')""",
+                (f"private-{n}", str(n), str(n)),
+            )
+        for row in events():
+            k, t = row["clip_id"], row["intended_emotion"]
+            db.execute(
+                """insert or ignore into experiments values(?,'2026-01-01','சோதனை','ta-IN',?,'[]',2,0,'studio')""",
+                (t, studio.voices("ta-IN")[0]),
+            )
+            db.execute(
+                """insert or ignore into clips(id,experiment_id,intended_emotion,take_no,tagged_text,char_count,model,sdk_version,status,active,duration)
+               values(?,?,?,?,'x',1,'test','0','ready',1,1)""",
+                (k, t, t, row["take_no"]),
+            )
+            db.execute(
+                "insert or ignore into clip_reviews values(?,'[]','',1,'0')", (k,)
+            )
+            db.execute(
+                "insert into votes values(?,?,?,0,0,1)",
+                (row["listener_id"], k, row["heard_emotion"]),
+            )
+
+
+def run():
+    with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
+        store.REMOTE = False
+        lab.DATA = Path(tmp)
+        store.HOME = lab.DATA / "db"
+        secret = secrets.token_urlsafe(32)
+        os.environ.update(
+            ADMIN_PASSWORD=secret,
+            BHAAVCHECK_RESEARCH_HOME=tmp,
+            MOCK_SARVAM="false",
+            SARVAM_API_KEY="test",
+            STUDIO_LIVE_TTS="false",
+            STUDIO_LIVE_CHAT="false",
+            STUDIO_LIVE_DICTATE="true",
+        )
+        lab.SarvamAI = None
+
+        def call(product, target, invoke):
+            assert product == "DICTATE"
+            return SimpleNamespace(
+                text="Edited test note", transcript="raw test note", degraded=None
+            )
+
+        dictate.preparation.call = call
+        seed()
+        sock.bind(("127.0.0.1", 0))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+        thread = threading.Thread(
+            target=server.run, kwargs=dict(sockets=[sock]), daemon=True
+        )
+        thread.start()
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        try:
+            subprocess.run(
+                ["node", "tests/workbench.cjs"],
+                check=True,
+                env=dict(
+                    os.environ, TEST_OWNER=secret, TEST_PORT=str(sock.getsockname()[1])
+                ),
+            )
+        finally:
+            server.should_exit = True
+            thread.join(timeout=3)
+
+
+if __name__ == "__main__":
+    run()

@@ -243,7 +243,7 @@ const checkRecorder = (() => {
   document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
   window.addEventListener('pagehide', pause)
   return {
-    mount, pause,
+    mount, pause, makeWav,
     get busy() { return !!current },
     file: card => takes.get(card)?.file,
     restore: (card, file) => takes.get(card).replace(file, 'Restored from draft.'),

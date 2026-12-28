@@ -1,3 +1,6 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 import json
 import os
 import random
@@ -11,12 +14,35 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app import admin, lab, studio
+from app import admin, lab, studio, store
 
 if os.getenv("VERCEL") == "1":
     raise RuntimeError("The local owner studio cannot run on Vercel.")
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+def warm_library():
+    try:
+        admin.library_response(recent=True)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "Studio preload unavailable. Library will load on demand."
+        )
+
+
+@asynccontextmanager
+async def lifespan(app):
+    task = None
+    if store.REMOTE and os.getenv("STUDIO_PRELOAD_LIBRARY") == "true":
+        task = asyncio.create_task(asyncio.to_thread(warm_library))
+    try:
+        yield
+    finally:
+        if task:
+            await task
+        admin.invalidate_library()
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.add_middleware(
     TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
 )
@@ -98,12 +124,23 @@ app.include_router(admin.router)
 
 @app.middleware("http")
 async def private_cache(request, call_next):
-    response = await call_next(request)
+    mutation = (
+        request.method not in ("GET", "HEAD")
+        and request.url.path.startswith("/api/admin/")
+        and not request.url.path.startswith(
+            ("/api/admin/research-agent/", "/api/admin/login")
+        )
+    )
+    try:
+        response = await call_next(request)
+    finally:
+        if mutation:
+            admin.invalidate_library()
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'"
+        "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'"
     )
     return response
 

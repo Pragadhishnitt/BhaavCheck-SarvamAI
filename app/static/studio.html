@@ -12,6 +12,10 @@
 <script defer src="/static/creation-queue.js"></script>
 <script defer src="/static/listening-desk.js"></script>
 <script defer src="/static/scenes.js"></script>
+<link rel="stylesheet" href="/static/results.css">
+<script defer src="/static/results.js"></script>
+<script defer src="/static/dictate.js"></script>
+<script defer src="/static/agent.js"></script>
 </head>
 <body>
 <header><div class="wrap top">
@@ -33,6 +37,7 @@
 <button class="primary" data-tab="new" id="freshExperiment">＋ New experiment</button></div>
 <div class="libraryTabs" role="group" aria-label="Library view">
 <button id="showRecordings" aria-pressed="true" aria-controls="recordingPane">Recordings</button>
+<button id="showArchive" aria-pressed="false" aria-controls="recordingPane">Archived / Unselected <span id="archiveCount">0</span></button>
 <button id="showPending" aria-pressed="false" aria-controls="pendingPane">Pending creation <span id="pendingCount">0</span></button>
 </div>
 <div id="pendingPane" hidden>
@@ -44,6 +49,7 @@
 </div>
 <div id="pendingList"></div>
 </div>
+<p hidden id="archiveNote">Private auditions left out of the voting selection. Listen here or restore a take to the review queue. Restoring keeps its original request ID and leaves voting unchanged.</p>
 <div class="split" id="recordingPane">
 <aside id="libraryList"><div class="between"><h2>Experiments</h2><button id="refresh" title="Refresh library" aria-label="Refresh library">↻</button></div>
 <input type="search" id="search" aria-label="Search experiments" placeholder="Sentence, voice or request ID">
@@ -188,10 +194,14 @@
 <section id="results" hidden>
 <div class="intro"><div><h1>Study <em>findings</em></h1><p>Cleared, completed public sessions only. Uncertain answers count toward the total.</p></div>
 <div class="tools"><button id="reloadResults">Refresh</button><a id="csv">CSV ↓</a><a id="md">Findings ↓</a></div></div>
-<div class="fields"><label>Study language<select id="studyLanguage"><option value="all">All languages</option></select></label>
-<label>Listener group<select id="audience"><option value="all">All listeners</option><option value="native">First language matches</option><option value="other">Other first languages</option><option value="professional">Voice professionals</option></select></label></div>
+<div class="scopeFilters"><label>Study language<select id="studyLanguage"><option value="all">All languages</option></select></label>
+<label>Listener group<select id="audience"><option value="all">All listeners</option><option value="native">First language matches</option><option value="other">Other first languages</option><option value="professional">Voice professionals</option></select></label>
+<label>Playback<select id="protocol"><option value="all">All versions</option><option value="2">Early answers</option><option value="legacy">Full playback</option></select></label>
+<label>Round<select id="cohort"><option value="all">All rounds</option></select></label></div>
 <p>Professional experience overlaps with first language. Participation is voluntary. Identity and attention cannot be verified.</p>
-<div id="report"></div></section>
+<div id="views" role="group" aria-label="Results views"></div>
+<div id="report" aria-live="polite"></div>
+<dialog id="inspectEvidence"><button id="closeInspect" class="link">Close ×</button><div></div></dialog></section>
 <footer><span id="storage"></span><span>AI voices · Sarvam's latest TTS model</span></footer>
 </div>
 </main>

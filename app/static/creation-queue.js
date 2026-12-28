@@ -55,11 +55,15 @@ const creationQueue=(()=>{
   open(chosen)
   message('Setup saved in this browser. No audio generated.')
  }
- function selectPane(pending){
+ function selectPane(pending,archived=false){
+  archiveMode=archived
+  $('#showArchive').setAttribute('aria-pressed',String(archived))
+  $('#archiveNote').hidden=!archived
+  $('#state').disabled=archived
   stop()
   $('#recordingPane').hidden=pending
   $('#pendingPane').hidden=!pending
-  $('#showRecordings').setAttribute('aria-pressed',String(!pending))
+  $('#showRecordings').setAttribute('aria-pressed',String(!pending&&!archived))
   $('#showPending').setAttribute('aria-pressed',String(pending))
   if(pending)renderList()
  }
@@ -204,7 +208,13 @@ const creationQueue=(()=>{
   if(location.hash==='#pending-creation'&&!$('#work').hidden)open()
  })
  $('#freshExperiment').addEventListener('click',blank)
- $('#showRecordings').onclick=()=>selectPane(false)
+ function openRecordings(archived){
+  if(archiveMode!==archived)resetFilters()
+  selectPane(false,archived)
+  render()
+ }
+ $('#showRecordings').onclick=()=>openRecordings(false)
+ $('#showArchive').onclick=()=>openRecordings(true)
  $('#showPending').onclick=()=>{highlight='';selectPane(true)}
  $('#backToPending').onclick=()=>open(chosen)
  $('#reviewTranslation').onclick=()=>openTranslation(chosen,true)
