@@ -9,8 +9,9 @@ import unicodedata
 from urllib.parse import urlparse
 import io
 import os
+import sys
 import wave
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import lru_cache
 from ipaddress import ip_address, ip_network
@@ -198,7 +199,7 @@ def owner_round(study):
     return hmac.compare_digest(approved, round_digest(study))
 
 
-def configuration(lang="ta"):
+def configuration(lang="ta", *, reader=None):
     """Return private blockers only to the operator."""
     if lang not in LANGUAGES:
         return None, ["Unknown language"]
@@ -231,7 +232,7 @@ def configuration(lang="ta"):
             and not missing
             and os.getenv(f"{prefix}_RELEASE") in ("pilot", "public")
         ):
-            with transaction() as run:
+            with (nullcontext(reader) if reader is not None else transaction()) as run:
                 row = run(
                     """select r.manifest,p.round_digest,p.paused from study_releases r
                     left join study_publications p on p.language=r.language
@@ -398,7 +399,8 @@ def measure(stage):
 def storage_client():
     # Reuse TLS connections only. Do not cache recordings, signatures or permissions.
     return httpx.Client(
-        timeout=12,
+        # Fail a stalled read promptly. Inline delivery can still use its ticket.
+        timeout=httpx.Timeout(4, connect=3, pool=2),
         limits=httpx.Limits(max_connections=24, max_keepalive_connections=8, keepalive_expiry=45),
     )
 
@@ -448,3 +450,26 @@ def repack(raw):
         dst.setparams(src.getparams())
         dst.writeframes(frames)
     return output.getvalue(), duration
+
+
+def transport_audio(wav, prefer_flac):
+    """Compress only canonical 16-bit PCM. Never resample or change the source."""
+    if prefer_flac and len(wav) >= 32_768 and sys.byteorder == "little":
+        try:
+            import soundfile as sf
+
+            with wave.open(io.BytesIO(wav)) as src:
+                if src.getsampwidth() == 2 and src.getnchannels() in (1, 2):
+                    out = io.BytesIO()
+                    with sf.SoundFile(
+                        out, "w", samplerate=src.getframerate(), channels=src.getnchannels(),
+                        format="FLAC", subtype="PCM_16", compression_level=0.25,
+                    ) as dest:
+                        dest.buffer_write(src.readframes(src.getnframes()), dtype="int16")
+                    encoded = out.getvalue()
+                    if encoded.startswith(b"fLaC") and len(encoded) < len(wav):
+                        return encoded, "audio/flac"
+        except (ImportError, OSError, RuntimeError, ValueError, wave.Error, EOFError):
+            # The original validated WAV remains usable without the native encoder.
+            logging.getLogger(__name__).warning("Lossless encoding unavailable; using WAV")
+    return wav, "audio/wav"

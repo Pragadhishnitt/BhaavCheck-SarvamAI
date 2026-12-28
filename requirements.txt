@@ -9,3 +9,4 @@ httpx2
 itsdangerous>=2.2
 psycopg[binary]>=3.2
 psycopg-pool>=3.2,<4
+soundfile==0.13.1

@@ -1357,16 +1357,15 @@ def test_check_still_requires_full_listen(study):
 def test_inline_audio_is_committed_blind_and_resumable(study, monkeypatch):
     client = browser()
     client.headers["X-Playback"] = "inline"
-    state = start(client).json()
+    response = start(client)
     for n in range(2):
-        assert client.get(state["audio"]).is_success
+        assert response.content == b"private pcm"
+        state = json.loads(response.headers["x-ballot-state"])
+        assert state["stage"] == "check" and state["number"] == n+1
         study[0] += 2
         response = client.post("/api/check", json={
             "step": state["step"], "response": check_answer(state)
         })
-        if not n:
-            assert "x-ballot-state" not in response.headers
-            state = response.json()
     for n in range(1, 13):
         assert response.status_code == 200
         assert response.headers["content-type"] == "audio/wav"
@@ -1498,7 +1497,13 @@ def test_self_reported_public_and_pilot(study, monkeypatch, request, lang):
         assert initial["self_reported"] == b.LANGUAGES[lang][0] and initial["total"] == 15
         assert client.post("/api/join" + query, json=PROFILE).status_code == 422
         profile = dict(PROFILE, understands=True, token=mode)
-        state = client.post("/api/join" + query, json=profile).json()
+        headers = {"X-Playback": "inline"} if mode == "public" else {}
+        joined = client.post("/api/join" + query, json=profile, headers=headers)
+        if headers:
+            assert joined.content == b"private pcm"
+            state = json.loads(joined.headers["x-ballot-state"])
+        else:
+            state = joined.json()
         assert client.post("/api/check" + query, json=dict(step=state["step"], response="1")).status_code == 409
         for i in range(15):
             assert state["stage"] == "vote" and state["number"] == i + 1
@@ -1536,3 +1541,40 @@ def test_self_reported_public_and_pilot(study, monkeypatch, request, lang):
     assert browser().get(state_url).status_code == 423
     preparation.change_availability(lang, preparation.Availability(paused=False, version=2))
     assert browser().get(state_url).is_success
+
+def test_lossless_transport(study, monkeypatch, capsys):
+    import io
+    import wave
+    import soundfile as sf
+
+    wav = io.BytesIO()
+    frames = bytes(range(256)) * 1024
+    with wave.open(wav, "wb") as out:
+        out.setparams((1, 2, 22050, 0, "NONE", ""))
+        out.writeframes(frames)
+    raw = wav.getvalue()
+    client = browser()
+    state = passed(client, study)
+    monkeypatch.setattr(b, "recording", lambda _: (raw, len(frames) / 44100))
+    client.headers.update({"X-Audio-Format": "flac", "X-Playback": "inline"})
+    monkeypatch.setenv("VERCEL", "1")
+    client.headers["x-vercel-forwarded-for"] = "127.0.0.1"
+    response = client.get(state["audio"])
+    assert client.get(state["audio"], headers={"X-Audio-Format":"wav"}).content == raw
+    for i in range(2):
+        assert response.headers["content-type"] == "audio/flac"
+        assert len(response.content) < len(raw)
+        assert "encode;dur=" in response.headers["server-timing"]
+        with sf.SoundFile(io.BytesIO(response.content)) as src:
+            assert src.samplerate == 22050 and src.channels == 1
+            assert bytes(src.buffer_read(-1, dtype="int16")) == frames
+        study[0] += 7
+        response = client.post("/api/vote", json=dict(step=state["step"], emotion="sad"),
+                               headers={"X-Clip-Ms": "flac,145,1220,32" if not i else "private input"})
+        state = json.loads(response.headers["x-ballot-state"])
+    log = capsys.readouterr().out
+    assert log.count("clip_client_ms") == 1 and '"body": 1220' in log
+    assert "private input" not in log and state["step"] not in log
+    monkeypatch.setattr(sf, "SoundFile", Mock(side_effect=RuntimeError("codec unavailable")))
+    assert b.transport_audio(raw, True) == (raw, "audio/wav")
+    assert b.transport_audio(raw[:100], True) == (raw[:100], "audio/wav")

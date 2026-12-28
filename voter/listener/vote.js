@@ -10,14 +10,19 @@ if (key) {
   history.replaceState(null, '', location.pathname + location.search);
 }
 let state, challenge, token, audioURL, busy = false, peaks = [];
+let useFlac = !!player.canPlayType('audio/flac'), timing, lastLoad;
 
 async function request(path, body) {
   // A public share link must never inherit an earlier private test in this tab.
   const headers = {'X-Pilot': entry === lang ? sessionStorage.getItem('pilot:'+lang) || '' : ''};
   if (body) headers['Content-Type'] = 'application/json';
-  if (body && state?.protocol === 2 && (path === '/api/vote' || path === '/api/check')) {
+  if (useFlac) headers['X-Audio-Format'] = 'flac';
+  if (body && (path === '/api/join' || state?.protocol === 2)) {
     headers['X-Playback'] = 'inline';
   }
+  // Previous transition only. No extra network request or listener identifiers.
+  if (body && lastLoad && state?.step === lastLoad.step) headers['X-Clip-Ms'] = lastLoad.value;
+  const started = performance.now();
   const response = await fetch(path + '?lang=' + encodeURIComponent(entry), {
     headers, method: body ? 'POST' : 'GET', body: JSON.stringify(body),
     signal: AbortSignal.timeout?.(25000)
@@ -27,11 +32,13 @@ async function request(path, body) {
     error.status = response.status;
     throw error;
   }
-  if (path.startsWith('/api/audio/')) return response.blob();
+  const transfer = {response, started, headersAt:performance.now()};
+  if (path.startsWith('/api/audio/')) return transfer;
   const metadata = response.headers.get('X-Ballot-State');
   if (metadata) {
     const assigned = JSON.parse(metadata);
-    assigned.recording = await response.blob();
+    // Show the committed next step while audio is still arriving.
+    assigned.recording = transfer;
     return assigned;
   }
   return response.json();
@@ -91,15 +98,23 @@ function earlyVote() {
 }
 
 async function loadAudio(data) {
-  const blob = data.recording || await request(data.audio);
+  const {response, started, headersAt} = data.recording || await request(data.audio);
   delete data.recording;
+  const slow = setTimeout(() => {
+    if (data === state) $('#hint').textContent = 'Still downloading audio…';
+  }, 1800);
+  let blob;
+  try { blob = await response.blob(); }
+  finally { clearTimeout(slow); }
   if (data !== state) return;
+  timing = {started, headersAt, loadedAt:performance.now(), flac:blob.type === 'audio/flac'};
   audioURL = URL.createObjectURL(blob);
   player.src = audioURL;
   player.load();
   if (data.protocol === 2 && autoplay && !document.hidden) {
+    const source = audioURL;
     player.play().catch(() => {
-      if (state !== data || !player.paused || player.error) return;
+      if (source !== audioURL || state !== data || !player.paused || player.error) return;
       play.disabled = false;
       play.ariaLabel = 'Play';
       $('#hint').textContent = 'Tap play to listen';
@@ -138,6 +153,12 @@ player.onpause = () => {
   play.ariaLabel = $('#hint').textContent = 'Resume';
 };
 player.oncanplay = () => {
+  if (timing && player.currentSrc === audioURL) {
+    const {started,headersAt,loadedAt,flac} = timing;
+    const durations = [headersAt-started, loadedAt-headersAt, performance.now()-loadedAt];
+    lastLoad = {step:state.step,value:[flac?'flac':'wav',...durations.map(Math.round)].join(',')};
+    timing = null;
+  }
   if (!earlyVote() && state.stage === "vote" && player.duration >= 10) {
     $("#answers legend").textContent = "What emotion do you hear at the END?";
   }
@@ -146,7 +167,22 @@ player.oncanplay = () => {
     play.ariaLabel = $('#hint').textContent = player.paused ? 'Play' : 'Pause';
   }
 };
-player.onerror = () => warn('Could not play audio. Refresh to retry this clip.');
+player.onerror = async () => {
+  if (!audioURL || player.currentSrc !== audioURL) return;
+  if (useFlac && timing?.flac) {
+    // Some browsers advertise FLAC but fail to decode it. Retry only this
+    // assignment with its bound ticket, never repeat a vote or check.
+    useFlac = false;
+    play.disabled = true;
+    const current = state;
+    $('#hint').textContent = 'Loading compatible audio…';
+    URL.revokeObjectURL(audioURL);
+    audioURL = null;
+    try { return await loadAudio(current); }
+    catch { if (current !== state) return; }
+  }
+  warn('Could not play audio. Refresh to retry this clip.');
+};
 player.onplaying = () => {
   if (earlyVote() && player.currentSrc === audioURL) {
     $('#answers').disabled = $('#flags').disabled = false;
@@ -199,6 +235,7 @@ function finish() {
 
 async function show(data) {
   state = data;
+  timing = lastLoad = null;
   player.pause();
   canSubmit = false;
   if (audioURL) {

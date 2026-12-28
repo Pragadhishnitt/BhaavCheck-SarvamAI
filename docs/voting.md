@@ -49,12 +49,16 @@ Older sessions keep the rules assigned when they joined. In particular, older lo
 
 | Situation | What happens |
 | --- | --- |
-| A compatible player finishes the second check or submits a nonfinal vote | The server commits the assignment, reads the newly assigned WAV and rechecks the current step before sending the audio and blind step information together. |
-| First self-reported clip, first checks, refresh, older players or an inline storage failure | The player receives the current step with a short-lived ticket and fetches that recording separately. The ticket is bound to the session and step. |
+| A compatible player joins, advances to another check, passes the last check or submits a nonfinal vote | The server commits the assignment, reads the newly assigned WAV and rechecks the current step before sending the audio and blind step information together. |
+| Refresh, older players or an inline storage failure | The player receives the current step with a short-lived ticket and fetches that recording separately. The ticket is bound to the session and step. |
 | Connection drops during submission | The player checks the saved state. If the server advanced, it resumes that step. A retry cannot add another vote for the same clip. |
 | A clip becomes ineligible during retrieval | The delivery check blocks the audio. A failed fetch does not undo an already committed vote. |
 
 The player never receives a future unassigned recording. The voter verifies that storage is private, reads the object with server credentials and rebuilds the WAV without ancillary metadata. It reuses network connections and sends private, non-cacheable responses. Waveform drawing runs separately from playback.
+
+The player requests lossless FLAC when the browser advertises support. The server can encode validated 16-bit mono or stereo PCM with the same sample rate and channels, keeping WAV for small files, unsupported formats, missing encoders or a larger encoding. Neither the source recording nor the study timing changes. If FLAC decoding fails before playback, the browser switches to WAV for the current page and retries the same step using its audio ticket. No answer is resubmitted.
+
+The next question can appear while audio downloads. Controls remain gated on playback. The browser still buffers the entire file before playback, so slow connections can cause a noticeable wait.
 
 ## Measuring the wait
 
@@ -65,6 +69,8 @@ Separate three clocks when investigating latency.
 - **Perceived wait** runs from pressing Next until the new sound plays. Device, network, autoplay policy and decoding all matter.
 
 With inline delivery, a vote response includes the audio work that previously took another request. Compare the complete transition across paths. Comparing only the duration of the vote request can make a faster transition look slower. Use a private pilot to check playback. Never publish network captures containing cookies, tickets, private links or audio.
+
+The server measures lossless encoding separately as `encode`. The browser sends three durations in milliseconds with the next answer using `X-Clip-Ms`. They cover the audio request through response headers, the response body through completed download, and local preparation through the first `canplay` event. On the separate ticket path these exclude the preceding state or vote request. Readiness can precede audible playback. These optional client measurements are untrusted diagnostics, never inputs to scoring or moderation. They omit abandoned steps and never require a separate request.
 
 ## Verify locally
 

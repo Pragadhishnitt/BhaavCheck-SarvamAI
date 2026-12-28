@@ -3,6 +3,7 @@
 import json
 from collections import Counter
 import os
+import re
 import secrets
 from pathlib import Path
 from time import time
@@ -49,13 +50,23 @@ async def protect(request, call_next):
         response.headers["Server-Timing"] = ", ".join(
             f"{stage};dur={ms:.1f}" for stage, ms in metrics.items()
         )
-        if "download" in metrics and os.getenv("VERCEL") == "1":
+        if os.getenv("VERCEL") == "1":
             lang = request.query_params.get("lang", "ta")
             lang = CODE_LANGUAGE.get(lang, lang)
             if lang in b.LANGUAGES:
-                print(json.dumps({"event": "playback_ms", "language": lang,
-                                  "inline": "X-Ballot-State" in response.headers,
-                                  "stages": {k: round(v, 1) for k, v in metrics.items()}}))
+                if "bucket" in metrics:
+                    print(json.dumps({"event": "playback_ms", "language": lang,
+                                      "inline": "X-Ballot-State" in response.headers,
+                                      "audio": response.headers.get("content-type", "").startswith("audio/"),
+                                      "stages": {k: round(v, 1) for k, v in metrics.items()}}))
+                previous = request.headers.get("x-clip-ms", "")
+                if request.url.path in ("/api/vote", "/api/check") and response.status_code == 200 and (
+                    re.fullmatch(r"(flac|wav)(,[0-9]{1,5}){3}", previous)
+                ):
+                    codec, headers, body, ready = previous.split(",")
+                    print(json.dumps({"event": "clip_client_ms", "language": lang,
+                                      "format": codec, "headers": int(headers),
+                                      "body": int(body), "ready": int(ready)}))
     response.headers.update(
         {
             "Cache-Control": "private, no-store",
@@ -103,25 +114,32 @@ def round_key(release, study):
 def public_languages(cookies=None):
     # Recheck from the same manifest, approvals and eligible pool used at join.
     # Discovery creates no listener, playback ticket or assignment.
+    if not any(os.getenv(lang.upper() + "_RELEASE") == "public" for lang in b.LANGUAGES):
+        return []
+    # Share a single pool checkout across all picker entries.
+    with b.transaction() as run:
+        return open_rounds(run, cookies)
+
+
+def open_rounds(run, cookies):
     result = []
     for lang, (name, native) in b.LANGUAGES.items():
         if os.getenv(lang.upper() + "_RELEASE") != "public":
             continue
-        study, missing = b.configuration(lang)
+        study, missing = b.configuration(lang, reader=run)
         if missing or not study or study.scene:
             continue
         try:
-            with b.transaction() as run:
-                available(run, ("", "", study))
-                if cookies:
-                    cohort = round_key("public", study)
-                    name_key = cookie_name(cohort)
-                    sid = b.unpack(cookies.get(name_key), name_key, 86400)
-                    if sid and run(
-                        "select 1 from listeners where id=? and cohort=? and completed_at is not null",
-                        sid, cohort,
-                    ).fetchone():
-                        continue
+            available(run, ("", "", study), rank=False)
+            if cookies:
+                cohort = round_key("public", study)
+                name_key = cookie_name(cohort)
+                sid = b.unpack(cookies.get(name_key), name_key, 86400)
+                if sid and run(
+                    "select 1 from listeners where id=? and cohort=? and completed_at is not null",
+                    sid, cohort,
+                ).fetchone():
+                    continue
         except HTTPException as exc:
             if exc.status_code != 403:
                 raise
@@ -231,7 +249,7 @@ def context(request: Request, lang: str = "ta"):
     return sid, cohort, study
 
 
-def candidates(run, study, sid, cohort, *, only=None):
+def candidates(run, study, sid, cohort, *, only=None, rank=True):
     # Only completed, cleared responses influence exposure. Pilot and public are separate.
     # A private dry run can use reviewed direct entries without asserting native
     # approval. Only the server creates the cohort after checking the pilot key.
@@ -241,11 +259,15 @@ def candidates(run, study, sid, cohort, *, only=None):
         return []
     ids = [only] if only is not None else study.clips
     marks = ",".join("?" for _ in ids)
+    # Checking access or availability does not require exposure counts or a shuffle.
+    rank = rank and only is None
+    exposure = """(select count(*) from votes v join listeners l on l.id=v.listener_id
+         where v.clip_id=c.id and l.cohort=? and l.quality_status='cleared'
+         and l.passed_check=? and l.completed_at is not null)""" if rank else "0"
+    order = "order by n,random()" if rank else ""
     return run(
         f"""select c.id,c.intended_emotion,e.sentence,c.duration,c.experiment_id,
-        (select count(*) from votes v join listeners l on l.id=v.listener_id
-         where v.clip_id=c.id and l.cohort=? and l.quality_status='cleared'
-         and l.passed_check=? and l.completed_at is not null) as n
+        {exposure} as n
         from clips c join experiments e on e.id=c.experiment_id
         left join clip_reviews r on r.clip_id=c.id
         left join experiment_details d on d.experiment_id=e.id
@@ -271,9 +293,8 @@ def candidates(run, study, sid, cohort, *, only=None):
         and not e.is_mock and c.active and c.status='ready'
         and c.audio_path=c.id || '.wav' and c.duration>0 and c.duration<=30
         and not exists(select 1 from votes where listener_id=? and clip_id=c.id)
-        order by n,random()""",
-        cohort,
-        not study.self_reported,
+        {order}""",
+        *((cohort, not study.self_reported) if rank else ()),
         *ids,
         study.language + "-IN",
         private or (owner and (study.self_reported or study.language in ("kn", "ml"))),
@@ -284,14 +305,18 @@ def candidates(run, study, sid, cohort, *, only=None):
     ).fetchall()
 
 
-def choose(run, sid, rows, *, diverse=False, avoid_takes=False):
-    # Draw from the least-exposed tier. Balance labels and wording within that tier.
-    prior = run(
-        """select e.sentence,c.intended_emotion,c.duration,c.experiment_id from votes v
-      join clips c on c.id=v.clip_id join experiments e on e.id=c.experiment_id
+def history(run, sid):
+    return run(
+        """select e.sentence,c.intended_emotion,coalesce(c.duration,0) as duration,c.experiment_id from votes v
+      left join clips c on c.id=v.clip_id left join experiments e on e.id=c.experiment_id
       where listener_id=? order by v.created_at""",
         sid,
     ).fetchall()
+
+
+def choose(run, sid, rows, *, diverse=False, avoid_takes=False, prior=None):
+    if prior is None:
+        prior = history(run, sid)
     labels = Counter(x["intended_emotion"] for x in prior)
     texts = Counter(x["sentence"] for x in prior)
     long_count = sum(x["duration"] >= 10 for x in prior)
@@ -324,9 +349,9 @@ def choose(run, sid, rows, *, diverse=False, avoid_takes=False):
     return min(rows, key=rank)["id"]
 
 
-def available(run, ctx):
+def available(run, ctx, *, rank=True):
     sid, cohort, study = ctx
-    choices = candidates(run, study, sid, cohort)
+    choices = candidates(run, study, sid, cohort, rank=rank)
     if len(choices) < study.size or (
         not study.scene and len({c["intended_emotion"] for c in choices}) < 2
     ):
@@ -378,7 +403,7 @@ def view(run, ctx):
     sid, cohort, study = ctx
     row = listener(run, ctx, lock=True)
     if not row:
-        available(run, ctx)
+        available(run, ctx, rank=False)
         return dict(
             stage="join", total=study.size, site=os.environ["TURNSTILE_SITE_KEY"],
             **({"self_reported": b.LANGUAGES[study.language][0]} if study.self_reported else {}),
@@ -439,7 +464,7 @@ class Join(BaseModel, extra="forbid", strict=True, str_strip_whitespace=True):
 
 
 @app.post("/api/join")
-def join(data: Join, ctx=Depends(context)):
+def join(data: Join, request: Request, ctx=Depends(context)):
     if not data.consent:
         raise HTTPException(422, "Consent is required.")
     sid, cohort, study = ctx
@@ -453,7 +478,7 @@ def join(data: Join, ctx=Depends(context)):
     if not study.scene:
         assigned[0]["protocol"] = 2
     with b.transaction() as run:
-        clips = available(run, ctx)
+        clips = available(run, ctx, rank=study.self_reported)
         if not run(
             """insert into listeners(id,study_language,cohort,nickname,first_language,
             device,voice_professional,created_at,challenge_hash,step,choices)
@@ -474,14 +499,18 @@ def join(data: Join, ctx=Depends(context)):
         if study.self_reported:
             row = run(
                 "update listeners set current_clip=? where id=? returning *",
-                choose(run, sid, clips, diverse=True), sid,
+                choose(run, sid, clips, diverse=True, prior=[]), sid,
             ).fetchone()
-            return step_view(row, study, sid, 1)
-        return view(run, ctx)
+            state = step_view(row, study, sid, 1)
+            identifier = row["current_clip"]
+        else:
+            state = view(run, ctx)
+            identifier = study.checks[assigned[0]["pick"]].recording
+    return inline_or_ticket(request, ctx, state, identifier)
 
 
 @app.get("/api/audio/{ticket}")
-def audio(ticket: str, ctx=Depends(context)):
+def audio(ticket: str, request: Request, ctx=Depends(context)):
     sid, cohort, study = ctx
     pair = b.unpack(ticket, "audio", 120)
     if not pair or pair[0] != b.fingerprint(sid):
@@ -493,10 +522,10 @@ def audio(ticket: str, ctx=Depends(context)):
         if row["passed_check"] or study.self_reported
         else current_check(row, study)[1].recording
     )
-    return deliver(ctx, pair[1], identifier)
+    return deliver(request, ctx, pair[1], identifier)
 
 
-def deliver(ctx, step, identifier, state=None):
+def deliver(request, ctx, step, identifier, state=None):
     # Do not hold the listener lock or a pool connection during storage I/O.
     sid, _, _ = ctx
     try:
@@ -506,6 +535,8 @@ def deliver(ctx, step, identifier, state=None):
             raise
         # The vote is already committed. The regular ticket is still valid.
         return state
+    with b.measure("encode"):
+        raw, mime = b.transport_audio(raw, request.headers.get("X-Audio-Format") == "flac")
     with b.measure("delivery"), b.transaction() as run:
         listener(run, ctx, step, lock=True)
         run(
@@ -513,7 +544,7 @@ def deliver(ctx, step, identifier, state=None):
             time(), duration, sid,
         )
     headers = {"X-Ballot-State": json.dumps(state)} if state else {}
-    return Response(raw, media_type="audio/wav", headers=headers)
+    return Response(raw, media_type=mime, headers=headers)
 
 
 class Answer(BaseModel, extra="forbid", strict=True):
@@ -541,100 +572,115 @@ def vote(data: Vote, request: Request, ctx=Depends(context)):
 
 
 def advance(data, ctx, request):
-    sid, cohort, study = ctx
     with b.measure("assignment"), b.transaction() as run:
-        row = listener(run, ctx, data.step, lock=True)
-        if bool(row["passed_check"] or study.self_reported) != isinstance(data, Vote):
-            raise HTTPException(409, STALE)
-        now = time()
-        whole_clip = whole_clip_session(row)
-        early_vote = whole_clip and isinstance(data, Vote)
-        duration = row["duration"]
-        if (
-            row["delivered_at"] is None or not duration
-            or now - row["delivered_at"] < (
-                vote_wait(duration) if early_vote else duration * 0.95
-            )
-        ):
-            run("update listeners set early_attempts=early_attempts+1 where id=?", sid)
-            detail = "Listen a little longer before submitting." if early_vote else "Listen to the full recording first."
-            return JSONResponse({"detail": detail}, 425)
-        if isinstance(data, Check):
-            index, item, assigned = current_check(row, study)
-            try:
-                response = b.normalize_answer(data.response, item.kind)
-            except ValueError:
-                raise HTTPException(
-                    422, "Check the answer format and try again."
-                ) from None
-            missed = row["reason"] == "comprehension" or response != item.answer
-            if index + 1 < len(assigned):
-                # Rotate the ticket even on a miss. Never reveal which question failed.
-                run(
-                    """update listeners set step=?,reason=?,delivered_at=null,duration=null
-                    where id=?""",
-                    assigned[index + 1]["step"],
-                    "comprehension" if missed else None,
-                    sid,
-                )
-                return view(run, ctx)
-            if missed:
-                b.record_failure(run, request, study.language)
-                run(
-                    "update listeners set quality_status='excluded',reason='comprehension' where id=?",
-                    sid,
-                )
-                return dict(stage="failed")
-            clips = available(run, ctx)
-            number = 1
-        else:
+        result = save_step(run, data, ctx, request)
+    if isinstance(result, tuple):
+        state, identifier = result
+        return inline_or_ticket(request, ctx, state, identifier)
+    return result
+
+
+def save_step(run, data, ctx, request):
+    sid, cohort, study = ctx
+    row = listener(run, ctx, data.step, lock=True)
+    if bool(row["passed_check"] or study.self_reported) != isinstance(data, Vote):
+        raise HTTPException(409, STALE)
+    now = time()
+    whole_clip = whole_clip_session(row)
+    early_vote = whole_clip and isinstance(data, Vote)
+    duration = row["duration"]
+    if (
+        row["delivered_at"] is None or not duration
+        or now - row["delivered_at"] < (
+            vote_wait(duration) if early_vote else duration * 0.95
+        )
+    ):
+        run("update listeners set early_attempts=early_attempts+1 where id=?", sid)
+        detail = "Listen a little longer before submitting." if early_vote else "Listen to the full recording first."
+        return JSONResponse({"detail": detail}, 425)
+    if isinstance(data, Check):
+        index, item, assigned = current_check(row, study)
+        try:
+            response = b.normalize_answer(data.response, item.kind)
+        except ValueError:
+            raise HTTPException(
+                422, "Check the answer format and try again."
+            ) from None
+        missed = row["reason"] == "comprehension" or response != item.answer
+        if index + 1 < len(assigned):
+            # Rotate the ticket even on a miss. Never reveal which question failed.
             run(
-                "insert into votes values(?,?,?,?,?,?)",
+                """update listeners set step=?,reason=?,delivered_at=null,duration=null
+                where id=?""",
+                assigned[index + 1]["step"],
+                "comprehension" if missed else None,
                 sid,
-                row["current_clip"],
-                data.emotion,
-                data.robotic,
-                data.wrong_word,
-                now,
             )
-            number = count(run, sid) + 1
-            if number > study.size:
-                hold = row["early_attempts"] >= 3
-                run(
-                    """update listeners set completed_at=?,quality_status=?,reason=?,
-                    current_clip=null where id=?""",
-                    now,
-                    "review" if hold else "cleared",
-                    "repeated_early_attempts" if hold else None,
-                    sid,
-                )
-                return dict(stage="done")
-            clips = candidates(run, study, sid, cohort)
-        if not clips:
-            raise HTTPException(403, CLOSED)
-        assigned = run(
-            """update listeners set passed_check=?,current_clip=?,step=?,
-            delivered_at=null,duration=null where id=? returning *""",
-            not study.self_reported,
-            choose(
-                run, sid, clips,
-                diverse=not study.scene and (whole_clip or study.language in ("te", "ml", "kn")),
-                avoid_takes=whole_clip,
-            ),
-            uuid4().hex,
+            return view(run, ctx), study.checks[assigned[index + 1]["pick"]].recording
+        if missed:
+            b.record_failure(run, request, study.language)
+            run(
+                "update listeners set quality_status='excluded',reason='comprehension' where id=?",
+                sid,
+            )
+            return dict(stage="failed")
+        clips = available(run, ctx)
+        prior = []
+        number = 1
+    else:
+        run(
+            "insert into votes values(?,?,?,?,?,?)",
             sid,
-        ).fetchone()
-        state = step_view(assigned, study, sid, number)
+            row["current_clip"],
+            data.emotion,
+            data.robotic,
+            data.wrong_word,
+            now,
+        )
+        prior = history(run, sid)
+        number = len(prior) + 1
+        if number > study.size:
+            hold = row["early_attempts"] >= 3
+            run(
+                """update listeners set completed_at=?,quality_status=?,reason=?,
+                current_clip=null where id=?""",
+                now,
+                "review" if hold else "cleared",
+                "repeated_early_attempts" if hold else None,
+                sid,
+            )
+            return dict(stage="done")
+        clips = candidates(run, study, sid, cohort)
+    if not clips:
+        raise HTTPException(403, CLOSED)
+    assigned = run(
+        """update listeners set passed_check=?,current_clip=?,step=?,
+        delivered_at=null,duration=null where id=? returning *""",
+        not study.self_reported,
+        choose(
+            run, sid, clips,
+            diverse=not study.scene and (whole_clip or study.language in ("te", "ml", "kn")),
+            avoid_takes=whole_clip, prior=prior,
+        ),
+        uuid4().hex,
+        sid,
+    ).fetchone()
+    state = step_view(assigned, study, sid, number)
+    return state, assigned["current_clip"]
+
+
+def inline_or_ticket(request, ctx, state, identifier):
+    sid, _, study = ctx
     # Only the committed current assignment may travel with the response.
     # Legacy clients and non-study sessions retain ticket-based loading.
-    if whole_clip and request.headers.get("X-Playback") == "inline":
+    if state.get("protocol") == 2 and request.headers.get("X-Playback") == "inline":
         try:
             with b.measure("limits"):
                 b.limit(request, sid, "audio", study.language)
         except HTTPException:
             # Return the saved step, never audio, when the audio limit is hit.
             return state
-        return deliver(ctx, assigned["step"], assigned["current_clip"], state)
+        return deliver(request, ctx, state["step"], identifier, state)
     return state
 
 
