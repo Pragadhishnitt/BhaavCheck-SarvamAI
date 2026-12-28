@@ -6,6 +6,20 @@
 
 Open the [local Studio](http://127.0.0.1:8765/admin) and sign in. The Library groups real recordings by experiment, including the latest local live CLI batch when using local storage.
 
+## Archived auditions
+
+**Library → Archived / Unselected** holds private, unreviewed auditions that were set aside during selection. The Library header includes these recordings in its totals. Search all archived experiments by wording, voice or request ID and filter by language or emotion. The list adds cards in groups of 40 as you scroll. Search runs across the full selection.
+
+**Restore to Review** returns one take to the review queue. It keeps the original audio, request ID, review flags and notes. It does not publish the take. **Review** counts only active, ready, unreviewed recordings outside this archive. A zero badge is hidden. **Pending creation** is a separate queue for approved text.
+
+Archive membership is local to this installation. If an operator has configured a private `BHAAVCHECK_ARCHIVE_PATH`, back up the index outside the checkout. A new Studio starts with an empty archive. Avoid transferring the index to independent installations.
+
+## Loading and refresh
+
+The remote Library can reuse an authenticated in-memory snapshot for 45 seconds. Studio writes invalidate it. Set `STUDIO_PRELOAD_LIBRARY=true` to start one private read on remote Studio startup. Results navigation can reuse the selected snapshot in this tab for 30 seconds. Opening a remote Library also starts one read of the default overview. These reads never call a generation provider.
+
+Use the Library refresh arrow or **Results → Refresh** for an immediate new read. Investigations recheck the snapshot before launch. Exports query the current data and can include votes received since the visible snapshot. Refresh first when checking counts. Browser storage does not persist these caches.
+
 ## Review a batch
 
 In **Library → Recordings**, open **All languages** to filter by the language of the text. A Malayalam recording using a Hindi voice appears under Malayalam. The menu lists languages present in the Library. Combine it with search, emotion and status. Refreshing the list keeps your selection if that language is still present. **Pending creation** has its own filter.
@@ -105,6 +119,8 @@ Pausing keeps the published selection locked. Prepare a separate release if you 
 
 ## Read the results
 
+[V4 workbench](workbench.md) covers interactive charts, eligibility, citations, voice notes, approvals and reproducible exports. [Reporting setup](reporting.md) covers separate progress and invited-judge applications. Existing moderation and tables are under **Data & Exports**.
+
 Open [Results](http://127.0.0.1:8765/results) and select a **Study language** and **Listener group**. Study rounds contain 12 or 15 distinct recordings, so one completed session contributes several votes. Completed, cleared public sessions count within their own study. **All · Listening checks** includes sessions that passed both questions. **All · Self-reported** shows the five exploratory languages. Selecting a single language opens its corresponding study. The CSV and findings exports identify the method. Keep the two sets of estimates separate. Private pilots, owner reviews and scene votes stay separate.
 
 1. **Read the counts first.** Check both listeners and votes for the group you are comparing. Treat groups with fewer than ten votes as too small for conclusions. First language and professional experience are self-reported and can overlap.
@@ -114,9 +130,9 @@ Open [Results](http://127.0.0.1:8765/results) and select a **Study language** an
 
 ### Recognition and confusion answer different questions
 
-The offline analysis in Results uses the same filtered votes. Choose one language. Each target needs at least ten votes before the panel compares confusion rates. A confused answer is a choice of another named emotion, including Neutral. **Can’t tell** counts in the denominator but is neither a match nor a named alternative. If ten responses contain seven matches, two other emotions and one uncertain answer, recognition is 70% and confusion is 20%. The remaining 10% is uncertainty. A tie can have multiple leaders.
+The offline analysis in Results uses the same filtered votes. Choose one language. Each target needs at least ten votes from five sessions before the workbench compares confusion rates. A confused answer is a choice of another named emotion, including Neutral. **Can’t tell** counts in the denominator but is neither a match nor a named alternative. If ten responses contain seven matches, two other emotions and one uncertain answer, recognition is 70% and confusion is 20%. The remaining 10% is uncertainty. A tie can have multiple leaders.
 
-Current Results combines eligible sessions across playback versions. Older long-clip questions asked about the ending. New study sessions allow earlier answers and ask about the overall impression. Separate those versions before investigating fading. For cross-language comparisons, also account for wording, voice and the mix of listeners.
+Results defaults to all playback versions. Use the Playback filter to separate them. Older long-clip questions asked about the ending. New study sessions allow earlier answers and ask about the overall impression. Separate those versions before investigating fading. For cross-language comparisons, also account for wording, voice and the mix of listeners.
 
 **CSV** and **Findings** use the current filters. Generation metrics and public session quality cover all listener groups for the selected language. Keep detailed exports private and remove identifiers before sharing findings.
 

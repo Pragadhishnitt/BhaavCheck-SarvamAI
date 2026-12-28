@@ -46,7 +46,15 @@ If 7 of 10 eligible votes match the requested emotion, recognition is **70%**, e
 
 [Follow one vote through the code](docs/voting.md) to see how the player avoids repeated takes, delivers private audio and recovers from a dropped connection.
 
+## V4 research workbench
+
+Open [Results](http://127.0.0.1:8765/results) in a running owner Studio. Start with a language, follow a response from a chart to its contributing recordings, then test a possible explanation. [Workbench walkthrough](docs/workbench.md) · [Independent dashboards](docs/reporting.md)
+
 ## Local setup
+
+For a fresh checkout with Python 3.11+, run **`python3 scripts/start_studio.py`** on Linux or macOS, or **`py -3 scripts/start_studio.py`** on Windows. Find the new sign-in password in the local `.env`. Keep it private. The launcher preserves existing settings. See [handoff and privacy](docs/workbench.md#independent-studio) before using real data.
+
+### Manual setup
 
 Run the private owner Studio with **Python 3.11+**. The default local setup needs no API key, database, or frontend build.
 
