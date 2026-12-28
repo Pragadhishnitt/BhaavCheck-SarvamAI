@@ -743,7 +743,7 @@ function originalReport(box,r){
   'Listening checks · Each included listener passed two questions.'))
  if(r.brief)researchBrief(box,r.brief)
  const summary=['group','listeners','votes','recognition','caution']
- if(r.evidence.length)table(box,'Takes to investigate · at least 10 votes',r.evidence,['request_id','language','intended_emotion','alternative','heard','recognition','listeners','votes','robotic','wrong_word'])
+ if(r.evidence.length)table(box,'Takes to investigate · '+minLabel(r),r.evidence,['request_id','language','intended_emotion','alternative','heard','recognition','listeners','votes','robotic','wrong_word'])
  table(box,'Intended emotion → heard emotion',r.confusion,[...summary,...emotions,'unsure','robotic','wrong_word'])
  table(box,'Language and voice',r.voices,summary)
  table(box,'Playback device',r.devices,summary)

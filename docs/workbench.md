@@ -25,7 +25,19 @@
 
 Eligible votes come from completed, cleared public studies with real, active, ready recordings in the study language. Pilots, scenes, owner notes and held sessions are excluded. Six languages require scored listening checks. Five use self-reported understanding. Each pooled view uses one method, weighting by judgment count. First-language matching and voice-professional status overlap. A browser session can contain repeated judgments and is not proof of a unique participant.
 
-The research gate requires **10 judgments and 5 sessions per analyzed group**. A comparison can require multiple supported groups, matched controls or all five targets. This is a descriptive screening rule, not a statistical significance test. Bulk approvals do not demonstrate individual review. Check fluent pronunciation independently. A ten-second clip alone does not demonstrate emotion fading. A separate matched, end-of-clip study is required.
+Open **Results → Evidence settings**. **Explore** uses 3 votes and 2 distinct sessions per group. **Standard** uses 10 votes and 5 sessions. Pick a preset or enter both numbers, then choose **Apply settings**. Each browser remembers its own choice. A vote minimum of 3–10,000 and a session minimum of 2 up to the vote minimum are accepted. The check applies independently to every group. The same two sessions can contribute several votes.
+
+The scope, snapshot, research previews and new findings record the effective settings. Earlier snapshots without settings use the original 10/5 rule. Changing the minimum does not change the votes, relax public reporting or remove the small-cell suppression used for provider evidence and redacted files. Preview the allowed evidence before paying. A small group may disclose only sample sizes. A comparison can require multiple supported groups, matched controls or all five targets. This is a descriptive screening rule, not a statistical significance test. Bulk approvals do not demonstrate individual review. Check fluent pronunciation independently. A ten-second clip alone does not demonstrate emotion fading. A separate matched, end-of-clip study is required.
+
+## Reading a comparison
+
+- **Text W11** is the eleventh distinct language and text pair in the sorted, filtered snapshot. Changing filters can renumber it. Search by W code in **Voices & Takes**, then expand the take to check the sentence, voice, generation request ID and Library link.
+- **Take 3** is the third rendition of that emotion in its experiment. A matched set holds relevant conditions fixed. **Blind compare** shuffles the recordings and hides their identities until you reveal them. Use the labeled rows for counts.
+- **5 votes from 4 sessions** means five judgments across four distinct study sessions. A session can include multiple recordings. The study does not verify unique humans.
+- **Quality** uses the selected requested emotion. The bar gives the share of votes that recognized it. A robotic flag, for example, groups votes by whether listeners flagged the sound. A full bar on five flagged votes means five matches among those five votes. A missing group means no corresponding votes in that selection. Owner annotations and generation failures are separate.
+- **Preliminary** shows the shortfall in votes and sessions for that row. The same new vote can help meet both minimums. A single recording can have too few votes even when the pooled emotion has enough. In a drill-down, the headline counts only the selected group, while each take displays its full counts under the page filters.
+
+**Research Agent** checks eligibility before using Sarvam 105B. Most questions need one study language. A group comparison needs at least two comparable groups, with every group meeting both minimums. The model can receive at most 12 comparison groups. The full matrix requires all five targets to qualify. For a narrower question choose **Trace a mistaken emotion** with a single language and an observed target and response. This investigates the emotion alone. It does not answer a blocked voice comparison. Previewing is free. Confirm the displayed budget separately.
 
 ## Provider and privacy controls
 
@@ -34,15 +46,31 @@ Set credentials in a private local `.env` and restart Studio. Keep `MOCK_SARVAM=
 | Mode | Setup | Limit |
 | --- | --- | --- |
 | Offline | Default | Local calculations only |
-| 105B quick | `STUDIO_LIVE_CHAT=true` and `STUDIO_LIVE_RESEARCH=true` | One model request |
-| 105B adaptive | Same switches | Up to four requests and eight model-selected tool calls, with a 90-second run deadline |
+| Quick · Sarvam 105B | `STUDIO_LIVE_CHAT=true` and `STUDIO_LIVE_RESEARCH=true` | One model request |
+| Deep · Sarvam 105B | Same switches | Up to four requests and eight model-selected tool calls, with a 90-second run deadline |
 | Dictate | `STUDIO_LIVE_DICTATE=true` | One confirmed upload of a new note, up to 30 seconds |
 
 The 17 read-only analyses are defined in [evidence.py](../app/evidence.py). Python calculates measurements from one transaction. Previews expire after five minutes. Studio rechecks the scope and snapshot at launch. It permits one concurrent investigation per process. Each model request has a 1,200-output-token limit and retries disabled. Stop prevents further requests after any in-flight call. A failed call may incur provider charges. The model chooses from bounded hypotheses and designs. Studio rejects unissued evidence codes, invalid tools, malformed decisions and extra fields. Studio displays the counts itself.
 
 Only allowlisted aggregates, group codes, methodological caveats and selected study filters are eligible for research prompts. Small cells and complements are suppressed. Never pass raw owner exports to a model. The private mapping includes wording, voice, request IDs and per-take counts. The model has no voting, generation, moderation, storage or publication tool.
 
-For voice notes, record in Review or on a new finding, listen locally and explicitly confirm **Transcribe note**. Only the new note goes to Dictate. Compare the raw transcript to the edited text, correct it, append and save manually. A degraded response can be edited. Discarding locally cannot recall audio already sent to the provider. Listening-check recordings stay on their original workflow.
+Open **Research Agent → Private review notes** before previewing or running an investigation. Notes work even when the review queue is empty or the evidence check blocks a finding. **Download private note** saves a text file locally. Approval attaches the note to an eligible private finding. Download any unsaved draft before changing tabs, filters or reloading.
+
+For voice notes, choose **Dictate a note** here or in Review, allow microphone access, speak, choose **Stop**, play the local recording and explicitly confirm **Transcribe note → Send note**. Only the new note goes to Dictate. Compare the raw transcript to the edited text, correct it, append and save manually. A degraded response can be edited. Discarding locally cannot recall audio already sent to the provider. Listening-check recordings stay on their original workflow.
+
+## Three exports from one approved finding
+
+Open **Results → Findings**, expand an approved finding and choose **Use this finding**.
+
+| Download | Workflow |
+| --- | --- |
+| Redacted JSON | Inspect the summary, then share it with an authorized reviewer. In another Studio choose **Findings → Explore redacted JSON** to open a read-only report. Hidden cells are unknown. |
+| Private reproduction file | Open locally in a JSON viewer. Use the scope, snapshot, recorded evidence, citations, notes and request IDs to trace the corresponding takes in Library. It contains private data and no embedded audio. This is an audit file, not a restorable database backup. |
+| Cowork package | Extract the ZIP and read `START-HERE.md`. After review, attach the approved evidence and instructions to a private Cowork workspace that supports file uploads. Follow `cowork/SKILL.md` and check the output against the template and validation checklist. No automatic uploads or skill installation occur. |
+
+Suggested Cowork prompt
+
+> Read the methodology and supplied skill. Draft one product issue, a controlled follow-up and a prioritized testing backlog. Cite each snapshot, language, vote total and session count. Separate observations from hypotheses. Leave suppressed counts unknown, list missing controls and return drafts for human review only.
 
 ## Independent Studio
 

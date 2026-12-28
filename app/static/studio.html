@@ -199,6 +199,17 @@
 <label>Playback<select id="protocol"><option value="all">All versions</option><option value="2">Early answers</option><option value="legacy">Full playback</option></select></label>
 <label>Round<select id="cohort"><option value="all">All rounds</option></select></label></div>
 <p>Professional experience overlaps with first language. Participation is voluntary. Identity and attention cannot be verified.</p>
+<details id="sampleSettings">
+<summary>Evidence settings · <span id="sampleLabel"></span></summary>
+<p>Apply a minimum to each group in this browser. Smaller samples are useful for exploration, but a single answer can change the result substantially. Public results and earlier findings stay unchanged.</p>
+<form id="sampleForm">
+<label>Minimum votes<input type="number" min="3" max="10000" required id="minVotes"></label>
+<label>Distinct sessions<input type="number" min="2" max="10000" required id="minSessions"></label>
+<button type="button" class="link" id="sampleDemo">Explore · 3 / 2</button>
+<button type="button" class="link" id="sampleStandard">Standard · 10 / 5</button>
+<button class="primary">Apply settings</button>
+</form>
+</details>
 <div id="views" role="group" aria-label="Results views"></div>
 <div id="report" aria-live="polite"></div>
 <dialog id="inspectEvidence"><button id="closeInspect" class="link">Close ×</button><div></div></dialog></section>

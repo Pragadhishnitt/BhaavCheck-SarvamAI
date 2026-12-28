@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import Lock
 
 from fastapi import HTTPException
+from app import store
 
 lock = Lock()
 
@@ -24,6 +25,10 @@ def path():
 
 
 def read():
+    if store.HOSTED:
+        return {
+            r["fingerprint"] for r in store.rows("select fingerprint from archived")
+        }
     file = path()
     if not file or not file.exists():
         return set()
@@ -45,6 +50,12 @@ def annotate(clips):
 
 
 def restore(cid, request_id):
+    if store.HOSTED:
+        if not store.write(
+            "delete from archived where fingerprint=?", fingerprint(cid, request_id)
+        ):
+            raise HTTPException(409, "Archive changed. Refresh the library.")
+        return
     with lock:
         entries = read()
         key = fingerprint(cid, request_id)

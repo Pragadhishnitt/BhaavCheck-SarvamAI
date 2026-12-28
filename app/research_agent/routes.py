@@ -12,7 +12,8 @@ from pathlib import Path
 from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field
-from app import research, studio
+from app import research, studio, store
+from . import hosted
 from app.evidence import disclosure, digest, TOOLS, EMOTIONS, LABELS
 from .harness import Investigation, Strict, IDEAS, DESIGNS, analyze, run_model
 
@@ -40,12 +41,19 @@ def current(q):
     s = q.scope
     if (
         s.language not in ("all", "self", *research.NATIVE)
+        or s.min_sessions > s.min_votes
         or q.target not in EMOTIONS
         or q.tool not in TOOLS
     ):
         raise HTTPException(422, "Unknown scope.")
     w = research.report(
-        s.language, s.audience, protocol=s.protocol, cohort=s.cohort, workbench=True
+        s.language,
+        s.audience,
+        protocol=s.protocol,
+        cohort=s.cohort,
+        workbench=True,
+        min_votes=s.min_votes,
+        min_sessions=s.min_sessions,
     )["workbench"]
     if w["snapshot"] != q.snapshot or w["scope"] != s.model_dump():
         raise HTTPException(
@@ -69,6 +77,11 @@ def preview(q: Investigation):
     ):
         budget = 0
     token = secrets.token_hex(20)
+    if store.HOSTED:
+        hosted.stage(token, q, budget)
+        return dict(
+            token=token, budget=budget, preview=a, scope=w["scope"], hosted=True
+        )
     with guard:
         for key in list(pending):
             if pending[key][0] < time.monotonic() or len(pending) > 16:
@@ -103,8 +116,10 @@ def citations(w, q, a, used):
     return evidence
 
 
-def execute(token, q, w, a, budget):
-    job = jobs[token]
+def execute(token, q, w, a, budget, job=None):
+    local = job is None
+    if local:
+        job = jobs[token]
     try:
         idea = "unknown"
         design = a["design"]
@@ -162,12 +177,15 @@ def execute(token, q, w, a, budget):
         job["status"] = (
             "cancelled" if job["cancel"] else "done" if job.get("result") else "failed"
         )
-        serial.release()
+        if local:
+            serial.release()
 
 
 @router.post("/runs")
 def start(data: Approval):
     token = data.token
+    if store.HOSTED:
+        return hosted.run(token, data.confirm_calls, current, execute)
     with guard:
         if token in jobs:
             return {"id": token}
@@ -201,6 +219,8 @@ def start(data: Approval):
 
 
 def job_for(token):
+    if store.HOSTED:
+        return hosted.job_for(token)
     if token not in jobs:
         raise HTTPException(404, "Investigation expired.")
     return jobs[token]
@@ -213,7 +233,10 @@ def progress(token: str):
 
 @router.post("/runs/{token}/cancel")
 def cancel(token: str):
-    job_for(token)["cancel"] = True
+    if store.HOSTED:
+        hosted.cancel(token)
+    else:
+        job_for(token)["cancel"] = True
     return {}
 
 
@@ -235,6 +258,8 @@ def portable(w, q, a, result):
     return dict(
         **response,
         version=1,
+        min_votes=q.scope.min_votes,
+        min_sessions=q.scope.min_sessions,
         snapshot=w["snapshot"],
         captured=w["captured"],
         language=q.scope.language,
@@ -265,6 +290,11 @@ def save(data: Save):
         raise HTTPException(409, "Review sufficient evidence before saving.")
     key = uuid4().hex
     obj = dict(id=key, **job["result"], notes=data.notes, portable=job["portable"])
+    if store.HOSTED:
+        store.write(
+            "insert into findings(id,content) values(?,?::jsonb)", key, json.dumps(obj)
+        )
+        return {"id": key}
     file = directory() / (key + ".json")
     temp = file.with_suffix(".tmp")
     with os.fdopen(
@@ -280,6 +310,11 @@ def save(data: Save):
 def saved(key):
     if not re_id(key):
         raise HTTPException(404, "Unknown finding.")
+    if store.HOSTED:
+        rows = store.rows("select content from findings where id=?", key)
+        if not rows:
+            raise HTTPException(404, "Unknown finding.")
+        return rows[0]["content"]
     path = directory() / (key + ".json")
     if not path.exists():
         raise HTTPException(404, "Unknown finding.")
@@ -292,6 +327,11 @@ def re_id(key):
 
 @router.get("/findings")
 def history():
+    if store.HOSTED:
+        return [
+            row["content"]
+            for row in store.rows("select content from findings order by created desc")
+        ]
     return [
         saved(f.stem)
         for f in sorted(
@@ -380,7 +420,18 @@ def package(rows):
         )
         z.writestr(
             "START-HERE.md",
-            "Read study-methodology.md. Use cowork/SKILL.md in a private Cowork workspace with the approved files. Verify every output before distributing it.",
+            """# Review this finding in Cowork
+
+1. Unzip this package. Check approved-findings.json, product-feedback.md and the CSVs before sharing.
+2. In a private workspace allowed to receive this evidence, attach the extracted files, including the contents of cowork/. Keep the private reproduction JSON, audio, API keys and personal notes out.
+3. Use this request.
+
+> Read study-methodology.md and cowork/SKILL.md. Use only the supplied evidence to draft a short product issue, one controlled follow-up and a prioritized backlog in the supplied template. Cite the snapshot, language, vote count and sessions. Identify withheld cells and missing inputs. Separate observations from hypotheses. Check the draft against validation-checklist.md. Do not run experiments or send anything.
+
+4. Verify the numbers against the CSV and Studio before deciding whether to share the draft. Suppressed fields are unknown. Do not infer missing counts or claim a cause.
+
+Downloading the ZIP does not contact Cowork or install a skill.
+""",
         )
         z.writestr("cowork/SKILL.md", SKILL)
         z.writestr(
@@ -434,8 +485,8 @@ def export(key: str, format: str = "redacted"):
 
 class RedactedRow(Strict):
     target: str
-    votes: int = Field(ge=10)
-    sessions: int = Field(ge=5)
+    votes: int = Field(ge=3)
+    sessions: int = Field(ge=2)
     correct: int | None = None
     confused: int | None = None
     unsure: int | None = None
@@ -444,6 +495,8 @@ class RedactedRow(Strict):
 
 
 class Snapshot(Strict):
+    min_votes: int = Field(default=10, ge=3, le=10000)
+    min_sessions: int = Field(default=5, ge=2, le=10000)
     version: int
     response: str | None = None
     count: int | None = None
@@ -507,7 +560,13 @@ def load_snapshot(data: Snapshot):
         ):
             raise ValueError
         for row in data.matrix:
-            if row.target not in EMOTIONS or row.sessions > row.votes:
+            if (
+                row.target not in EMOTIONS
+                or row.sessions > row.votes
+                or data.min_sessions > data.min_votes
+                or row.votes < data.min_votes
+                or row.sessions < data.min_sessions
+            ):
                 raise ValueError
             for field in ("correct", "confused", "unsure", "robotic", "wrong_word"):
                 value = getattr(row, field)

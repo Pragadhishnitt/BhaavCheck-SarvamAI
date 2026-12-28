@@ -130,7 +130,7 @@ Open [Results](http://127.0.0.1:8765/results) and select a **Study language** an
 
 ### Recognition and confusion answer different questions
 
-The offline analysis in Results uses the same filtered votes. Choose one language. Each target needs at least ten votes from five sessions before the workbench compares confusion rates. A confused answer is a choice of another named emotion, including Neutral. **Can’t tell** counts in the denominator but is neither a match nor a named alternative. If ten responses contain seven matches, two other emotions and one uncertain answer, recognition is 70% and confusion is 20%. The remaining 10% is uncertainty. A tie can have multiple leaders.
+The offline analysis in Results uses the same filtered votes. Choose one language. Use **Evidence settings** to choose the minimum for each target. The exploratory default is three votes from two sessions. The standard preset is ten votes from five sessions. A confused answer is a choice of another named emotion, including Neutral. **Can’t tell** counts in the denominator but is neither a match nor a named alternative. If ten responses contain seven matches, two other emotions and one uncertain answer, recognition is 70% and confusion is 20%. The remaining 10% is uncertainty. A tie can have multiple leaders.
 
 Results defaults to all playback versions. Use the Playback filter to separate them. Older long-clip questions asked about the ending. New study sessions allow earlier answers and ask about the overall impression. Separate those versions before investigating fading. For cross-language comparisons, also account for wording, voice and the mix of listeners.
 

@@ -134,7 +134,7 @@ def approved():
 @app.get("/api/results")
 def read(authorization: str = Header(default="")):
     mode = os.environ.get("DASHBOARD_MODE")
-    if mode not in ("progress", "judge"):
+    if mode not in ("progress", "judge", "public_results"):
         raise HTTPException(503, "Dashboard unavailable")
     if mode == "judge":
         hashes = os.environ.get("JUDGE_INVITE_HASHES", "").split(",")
@@ -154,7 +154,11 @@ def read(authorization: str = Header(default="")):
         if mode in cache and time.monotonic() - cache[mode][0] < 25:
             return cache[mode][1]
         try:
-            rows = query(mode)
+            rows = query("judge" if mode == "public_results" else mode)
+            if mode == "public_results":
+                # Public reporting uses the same suppressed groups, never private exports.
+                fields = ("lang", "target", "sessions", "votes", "recognized", "breakdown")
+                rows = [{k: row[k] for k in fields} for row in rows]
             data = dict(
                 mode=mode,
                 languages=LANGUAGES,
@@ -163,6 +167,8 @@ def read(authorization: str = Header(default="")):
             )
             if mode == "judge":
                 data["approved"] = approved()
+            elif mode == "public_results":
+                data["approved"] = []
             cache[mode] = (time.monotonic(), data)
             return data
         except Exception:

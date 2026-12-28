@@ -88,3 +88,45 @@ def test_low_support_and_disclosure():
     assert e.disclosure(e.stats("sad", rows)) is None
     assert e.protocol({"choices": "invalid"}) == "legacy"
     assert e.protocol(rows[0]) == "2"
+
+
+def test_exploratory_minimum_changes_scope_and_keeps_cells_suppressed():
+    from app.research_agent.harness import Investigation, analyze
+
+    rows = events()[24:30]
+    scope = dict(
+        language="ta",
+        audience="all",
+        method="listening_checks",
+        protocol="all",
+        cohort="all",
+        min_votes=3,
+        min_sessions=2,
+    )
+
+    def build(**settings):
+        return e.build(rows, {}, scope | settings, [], "now")
+
+    w = build()
+    strict = build(min_votes=10, min_sessions=5)
+    assert w["snapshot"] != strict["snapshot"]
+    assert all(r["supported"] for r in w["tools"]["sad"]["check_take_consistency"])
+    assert not strict["total"]["supported"]
+
+    def preview(w):
+        q = Investigation(
+            scope=w["scope"],
+            snapshot=w["snapshot"],
+            target="sad",
+            tool="check_take_consistency",
+            mode="quick",
+        )
+        return analyze(w, q)
+
+    assert preview(strict)["barriers"]
+    data = preview(w)
+    assert not data["barriers"]
+    assert all("correct" not in g for g in data["safe"]["check_take_consistency"])
+    for row in rows:
+        row["listener_id"] = "one_session"
+    assert preview(build())["barriers"]

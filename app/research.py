@@ -35,15 +35,16 @@ def sentences(text):
     return max(1, len([s for s in re.split(r"[.!?।॥…]+", text) if s.strip()]))
 
 
-def score(votes):
+def score(votes, minimum=(10, 5)):
     n = len(votes)
+    sessions = len({v["listener_id"] for v in votes})
     correct = sum(v["heard_emotion"] == v["intended_emotion"] for v in votes)
     counts = Counter(v["heard_emotion"] for v in votes)
     return dict(
-        listeners=len({v["listener_id"] for v in votes}),
+        listeners=sessions,
         votes=n,
         recognition=round(100 * correct / n, 1) if n else None,
-        caution="too few to conclude" if n < 10 else "",
+        caution="preliminary" if n < minimum[0] or sessions < minimum[1] else "",
         robotic=sum(bool(v["flag_robotic"]) for v in votes),
         wrong_word=sum(bool(v["flag_wrong_word"]) for v in votes),
         **{k: counts[k] for k in LABELS},
@@ -106,16 +107,29 @@ def eligible_query(
     return sql, args
 
 
-def summarize(rows, key):
+def summarize(rows, key, minimum=(10, 5)):
     groups = defaultdict(list)
     for v in rows:
         groups[key(v)].append(v)
-    return [{"group": k, **score(group)} for k, group in sorted(groups.items())]
+    return [
+        {"group": k, **score(group, minimum)} for k, group in sorted(groups.items())
+    ]
 
 
 def report(
-    language="all", audience="all", *, protocol="all", cohort="all", workbench=False
+    language="all",
+    audience="all",
+    *,
+    protocol="all",
+    cohort="all",
+    workbench=False,
+    min_votes=3,
+    min_sessions=2,
 ):
+    from functools import partial
+
+    minimum = (min_votes, min_sessions)
+    grouped = partial(summarize, minimum=minimum)
     selection = language
     captured_at = datetime.now(timezone.utc).isoformat()
     # Both aggregate choices deliberately select exactly one admission method.
@@ -162,7 +176,9 @@ def report(
     votes = batches["votes"]
     # Transfer the full ballot descriptor once per session, restoring identical
     # evidence tuples before filtering or hashing. All rows share one snapshot.
-    ballots = {v["listener_id"]: v["choices"] for v in votes if v["choices"] is not None}
+    ballots = {
+        v["listener_id"]: v["choices"] for v in votes if v["choices"] is not None
+    }
     for v in votes:
         v["choices"] = ballots[v["listener_id"]]
 
@@ -224,14 +240,14 @@ def report(
             continue
         cid = c.pop("id")
         c["sentence_count"] = sentences(c["sentence"])
-        takes.append({**c, "method": method, **score(by_clip[cid])})
+        takes.append({**c, "method": method, **score(by_clip[cid], minimum)})
     delays = [c["latency_ms"] for c in takes if c["latency_ms"] is not None]
     quality = batches["quality"]
     held = batches["held"]
     # Surface only supported comparisons, with counts beside the estimate.
     evidence = []
     for take in takes:
-        if take["votes"] < 10:
+        if take["caution"]:
             continue
         alternatives = [k for k in LABELS if k != take["intended_emotion"]]
         other = max(alternatives, key=take.get)
@@ -242,11 +258,13 @@ def report(
     evidence.sort(key=lambda r: (r["recognition"], -r["votes"]))
     result = dict(
         evidence=evidence[:10],
-        total=score(votes),
-        confusion=summarize(votes, lambda v: v["intended_emotion"]),
-        voices=summarize(votes, lambda v: v["language"] + " · " + v["voice"]),
-        devices=summarize(votes, lambda v: v["device"]),
-        fading=summarize(
+        total=score(votes, minimum),
+        min_votes=min_votes,
+        min_sessions=min_sessions,
+        confusion=grouped(votes, lambda v: v["intended_emotion"]),
+        voices=grouped(votes, lambda v: v["language"] + " · " + v["voice"]),
+        devices=grouped(votes, lambda v: v["device"]),
+        fading=grouped(
             [
                 v
                 for v in votes
@@ -267,7 +285,7 @@ def report(
         ),
     )
     result["brief"] = confusion_brief(
-        result["confusion"], language, audience, captured_at
+        result["confusion"], language, audience, captured_at, minimum
     )
     if workbench:
         scoped = {
@@ -276,6 +294,8 @@ def report(
             if (k in SELF_REPORT_LANGUAGES) == self_reported and language in ("all", k)
         }
         scope = dict(
+            min_votes=min_votes,
+            min_sessions=min_sessions,
             language=selection,
             audience=audience,
             protocol=protocol,
@@ -318,7 +338,13 @@ def results(
     protocol: Literal["all", "legacy", "2"] = "all",
     cohort: str = "all",
     workbench: bool = False,
+    min_votes: int = 3,
+    min_sessions: int = 2,
 ):
+    if not (3 <= min_votes <= 10000 and 2 <= min_sessions <= min_votes):
+        raise HTTPException(
+            422, "Choose 3–10,000 votes and 2 or more sessions, up to the vote minimum."
+        )
     if language not in ("all", "self") and language not in NATIVE:
         raise HTTPException(422, "Unknown language.")
     if not re.fullmatch("all|[a-f0-9]{20}", cohort):
@@ -329,6 +355,8 @@ def results(
         protocol=protocol,
         cohort=cohort,
         workbench=workbench and not download,
+        min_votes=min_votes,
+        min_sessions=min_sessions,
     )
     if not download:
         return r
@@ -341,7 +369,13 @@ def results(
     if download == "csv":
         writer = csv.writer(buf)
         for take in r["takes"]:
-            take.update(protocol=protocol, cohort=cohort, audience=audience)
+            take.update(
+                protocol=protocol,
+                cohort=cohort,
+                audience=audience,
+                min_votes=min_votes,
+                min_sessions=min_sessions,
+            )
 
         def safe(x):
             return (
@@ -356,7 +390,7 @@ def results(
             writer.writerow([safe(x) for x in row.values()])
     else:
         buf.write(
-            f"# BhaavCheck · {language} · {audience} · protocol {protocol} · round {cohort}\n\n{description} Self-selected listeners. Identity and attention are unverified. Only cleared, completed public studies are included. Uncertain responses count in the denominator. Under 10 votes is too few to conclude.\n"
+            f"# BhaavCheck · {language} · {audience} · protocol {protocol} · round {cohort}\n\n{description} Self-selected listeners. Identity and attention are unverified. Only cleared, completed public studies are included. Uncertain responses count in the denominator. Exploratory minimum per group · {min_votes} votes from {min_sessions} sessions.\n"
         )
         for key, rows in [
             ("Overall", [r["total"]]),

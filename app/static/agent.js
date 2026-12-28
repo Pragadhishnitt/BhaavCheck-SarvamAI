@@ -47,14 +47,14 @@ const researchAgent=(()=>{
   if(r.coverage)table(body,'Exposure gaps',r.coverage,['group','selected','ready','gap'])
   if(entry.shared)body.append(node('small','Exact aggregate sent to 105B'),node('pre',JSON.stringify(entry.shared,null,2)))
   if(rows.length)body.append(node('h3','Contributing recordings · '+rows.length),
-    node('small','Each recording shows its full counts in this snapshot. Group counts above may be a subset.'),...rows.map(c=>examineClip(c)))
+    node('small','Each recording shows its full counts in this snapshot. Group counts above may be a subset.'),...rows.map(c=>examineClip(c,false,item.scope)))
   dialog.showModal()
  }
- function render(el,item,w,runId){
+ function render(el,item,w,runId,notes){
   const takes=item.recordings.filter(c=>c.intended_emotion===item.target)
   const panel=card(item.barriers.length?'More evidence needed':'Exploratory finding')
   panel.append(node('small',item.engine+' · '+item.calls+' model calls · '+new Date(item.captured).toLocaleString()),
-   node('p',item.scope.language+' / '+item.scope.audience+' · '+w.names[item.tool]+' · '+item.ref,'sub'))
+   node('p',langName(item.scope.language)+' · '+minLabel(item.scope)+' minimum · '+w.names[item.tool]+' · '+item.ref,'sub'))
   if(item.snapshot!==w.snapshot)panel.append(node('b','Historical snapshot · different from the current selection'))
   const focus=item.sources[item.ref].source
   const proof=node('div','','findingProof')
@@ -70,7 +70,7 @@ const researchAgent=(()=>{
     const dialog=$('#inspectEvidence')
     dialog.querySelector('div').replaceChildren(node('small',item.ref),node('h2',labelOf(item.target)+' → '+labelOf(k)+' · '+n+' of '+focus.votes),
      node('p',subset.length+' contributing takes · '+focus.sessions+' sessions for the requested emotion'),
-     ...subset.map(c=>examineClip(c)))
+     ...subset.map(c=>examineClip(c,false,item.scope)))
     dialog.showModal()
    }))
   }
@@ -90,15 +90,15 @@ const researchAgent=(()=>{
   for(const reason of item.barriers)panel.append(node('b',reason+' '))
   if(item.groups.length){
    panel.append(node('h3','Supporting groups · select to verify'))
-   item.groups.forEach((r,i)=>panel.append(rowBar('G'+(i+1)+' · '+(r.block?'Set '+r.block+' · ':'')+r.group,[[r.correct,sea]],r.votes,r.correct+' / '+r.votes+' recognized'+(r.supported?'':' · limited'),()=>sourceView(item,'G'+(i+1),{source:r,tool:item.tool}))))
+   item.groups.forEach((r,i)=>panel.append(rowBar('G'+(i+1)+' · '+(r.block?'Set '+r.block+' · ':'')+groupLabel(item.tool,r.group),[[r.correct,sea]],r.votes,r.correct+' / '+r.votes+' recognized · '+quantity(r.sessions,'session')+(r.supported?'':' · '+shortfall(r,item.scope)),()=>sourceView(item,'G'+(i+1),{source:r,tool:item.tool}))))
   }
   panel.append(node('h3','Limitations'),node('p',item.limits.join(' ')),node('h3','Hypothesis'),node('p',item.hypothesis),
    node('h3','Next experiment'),node('p',item.experiment))
   if(!item.barriers.length&&item.design!=='coverage'){
-   panel.append(node('p','Keep language and playback rules fixed. Randomize exposure across fresh sessions. Measure recognition and uncertainty per condition, including every eligible answer. Review at least 10 judgments from 5 sessions per condition before interpreting descriptive rates.','sub'))
+   panel.append(node('p','Keep language and playback rules fixed. Randomize exposure across fresh sessions. Measure recognition and uncertainty per condition, including every eligible answer. Review at least '+minLabel(item.scope)+' per condition before interpreting descriptive rates.','sub'))
   }
   const evidence=node('details');evidence.append(node('summary','Inspect evidence · '+takes.length+' takes'))
-  for(const c of takes)evidence.append(examineClip(c))
+  for(const c of takes)evidence.append(examineClip(c,false,item.scope))
   panel.append(evidence)
   const steps=node('details')
   steps.append(node('summary','Investigation history · '+item.engine),node('p',item.steps.map(k=>w.names[k]).join(' → ')))
@@ -109,25 +109,29 @@ const researchAgent=(()=>{
    panel.append(field('Base a draft on',pick),button('Open draft in Create →',()=>design(item,takes[pick.value]),'link'))
   }
   if(runId&&!item.barriers.length){
-   const notes=node('textarea');notes.maxLength=2000
    const save=button('Approve and save privately',async()=>{
     if(!confirm('I reviewed the evidence and limitations. Save this snapshot?'))return
     save.disabled=true
     try{await api(prefix+'findings',{token:runId,approved:true,notes:notes.value});showReport('Findings')}
     finally{save.disabled=false}
    },'primary')
-   panel.append(field('Private review notes',notes))
-   if(window.dictation)window.dictation(panel,notes)
-   panel.append(save)
+   panel.append(button('Review notes ↑',()=>notes.focus(),'link'),save)
+  }else if(runId){
+   panel.append(node('p','You can keep a private note. Approval stays locked until the evidence checks pass.'),
+    button('Go to notes ↑',()=>notes.focus(),'link'))
   }else if(item.id){
    if(item.notes)panel.append(node('p',item.notes))
-   const bar=node('div','','tools')
-   for(const [k,name] of Object.entries({redacted:'Redacted JSON',private:'Private reproduction file',cowork:'Cowork package'})){
-    const link=node('a',name+' ↓')
+   const bar=node('div','','exportChoices')
+   for(const [k,name,help] of [
+    ['redacted','Redacted JSON','Share a reviewed summary without recordings, request IDs or private notes. Import it above in Findings to inspect the snapshot.'],
+    ['private','Private reproduction file','Keep with the study owner. Contains text, request IDs, recording metadata, private notes and citations for checking the original evidence. Audio stays in the Library.'],
+    ['cowork','Cowork package','Unzip into a private folder. Start with START-HERE.md. Use the included instructions, evidence tables and template to draft a prioritized research backlog.']
+   ]){
+    const link=node('a',name+' ↓'),option=node('div')
     link.href='/api/admin/'+prefix+'findings/'+item.id+'/export?format='+k
-    bar.append(link)
+    option.append(link,node('p',help));bar.append(option)
    }
-   panel.append(bar,node('small','Keep reproduction files private. Inspect the redacted export before sharing.'))
+   panel.append(node('h3','Use this finding'),bar,node('small','Inspect the files before sharing. Downloading a package never sends it to Cowork.'))
   }
   el.append(panel)
  }
@@ -141,7 +145,7 @@ const researchAgent=(()=>{
    if(!f)return
    if(f.size>500000)return message('Choose a redacted snapshot under 500 KB.')
    const x=await api(prefix+'import',JSON.parse(await f.text()))
-   imported.replaceChildren(node('h3','Imported · read only · '+x.language+' · '+x.snapshot),
+   imported.replaceChildren(node('h3','Imported · read only · '+x.language+' · '+x.snapshot),node('p','Evidence minimum · '+minLabel(x)),
     node('p',new Date(x.captured).toLocaleString()+' · '+x.method+' · '+x.audience),
     node('p',w.names[x.tool]+' · '+x.engine),node('p',x.cautions.join(' ')),
     node('p',x.hypothesis+' '+x.proposal))
@@ -177,10 +181,19 @@ const researchAgent=(()=>{
   const tool=select('Research question',w.names,first.tool||'get_confusion_matrix')
   const target=select('Requested emotion',Object.fromEntries(emotions.map(k=>[k,title(k)])),focusTarget)
   const heard=select('Response',{ '':'Most common alternative',...Object.fromEntries(chartNames.map(k=>[k,labelOf(k)]))},first.heard)
-  const mode=select('Mode',{offline:'Offline · free',quick:'105B · one call',agent:'105B · up to four calls'},'offline')
+  const mode=select('Mode',{offline:'Offline',quick:'Quick',agent:'Deep'},'offline')
+  const modeHelp=node('small','','analysisHint')
+  const explain=()=>{
+   modeHelp.textContent={
+    offline:'Offline · Explore the evidence locally for free.',
+    quick:'Quick · Sarvam 105B checks the selected question in one paid call.',
+    agent:'Deep · Sarvam 105B can explore related evidence in up to four paid calls.'
+   }[mode.value]+' Preview is free.'
+  }
+  mode.onchange=explain;explain()
   if(!data.research){
    mode.options[1].disabled=mode.options[2].disabled=true
-   panel.append(node('p','Local analysis is ready. Enable CHAT and RESEARCH for Sarvam 105B.'))
+   panel.append(node('p','Quick and Deep are unavailable. Check the local API key, live mode, CHAT and RESEARCH settings.'))
   }
   const search=node('input');search.placeholder='e.g. Why does sadness sound neutral?'
   const prompt=node('small','Only approved aggregate evidence and scope can leave Studio. Your question stays on this device.')
@@ -196,6 +209,19 @@ const researchAgent=(()=>{
   }
   const controls=node('div','','scopeFilters')
   controls.append(field('Question',tool),field('Target',target),field('Heard',heard),field('Analysis',mode))
+  const noteArea=card('Private review notes','Type or dictate at any time. Your note stays in this view until you download it or approve a finding. Changing tabs or study filters clears the draft.')
+  noteArea.classList.add('noteArea')
+  const notes=node('textarea')
+  notes.maxLength=2000;notes.rows=2;notes.placeholder='What did you notice? What should we test next?'
+  notes.ariaLabel='Private review notes'
+  noteArea.append(notes)
+  if(window.dictation)window.dictation(noteArea,notes)
+  const download=button('Download private note ↓',()=>{
+   const content=['BhaavCheck · '+w.snapshot,$('#studyLanguage').selectedOptions[0].textContent,notes.value].join('\n')
+   saveFile('private-note-'+w.snapshot+'.txt',new Blob([content],{type:'text/plain;charset=utf-8'}))
+  },'link')
+  notes.oninput=()=>{download.disabled=!notes.value.trim()};notes.oninput()
+  noteArea.append(download)
   const result=node('div'),action=button('Preview investigation →',async()=>{
    const input={scope:w.scope,snapshot:w.snapshot,tool:tool.value,target:target.value,heard:heard.value,mode:mode.value}
    const response=await api(prefix+'preview',input)
@@ -203,40 +229,69 @@ const researchAgent=(()=>{
    result.replaceChildren()
    const {token,budget,preview}=response
    const summary=card('Evidence check',preview.observed)
-   if(preview.barriers.length)summary.append(node('p',preview.barriers.join(' ')))
-   if(input.mode!=='offline'&&!budget)summary.append(node('p','Offline only. Check support and the CHAT and RESEARCH switches.'))
+   if(preview.barriers.length||(!budget&&input.mode!=='offline')){
+    const guide=node('div','','evidenceAdvice'),list=node('ul')
+    guide.append(node('b',input.mode==='offline'?'Exploration only · approval locked':'No 105B call will be made'),list)
+    for(const reason of preview.barriers)list.append(node('li',reason))
+    if(preview.rows.length||input.tool in w.tools[input.target]){
+     const rows=preview.rows,ready=rows.filter(r=>r.supported).length
+     if(!rows.length)list.append(node('li','No matching groups with these filters.'))
+     else if(rows.length<2||ready<rows.length)list.append(node('li','Groups meeting the minimum · '+ready+' of '+rows.length+'. Every group in this comparison must qualify.'))
+     if(input.mode!=='offline'&&rows.length>12)list.append(node('li','105B can receive at most 12 comparison groups. This selection has '+rows.length+'.'))
+    }
+    if(!preview.barriers.length&&!(input.tool in preview.safe)&&preview.rows.length<=12)list.append(node('li','This question has no shareable aggregate. You can inspect the counts offline.'))
+    if(input.tool in preview.safe&&!budget&&input.mode!=='offline')list.append(node('li','The live model is unavailable. Check local live mode, API key, CHAT and RESEARCH settings.'))
+    if(['all','self'].includes(w.scope.language)&&input.tool!=='compare_languages'){
+     guide.append(button('Choose a study language ↑',()=>{
+      $('#studyLanguage').focus();$('#studyLanguage').scrollIntoView({block:'center'})
+     },'link'))
+    }
+    if(input.tool!=='get_emotion_breakdown'){
+     guide.append(button('Try a single emotion instead',()=>{
+      tool.value='get_emotion_breakdown';search.value='';prompt.textContent='Trace the requested emotion across this selection. Preview again to check eligibility.'
+      result.replaceChildren();tool.focus()
+     },'link'))
+    }
+    guide.append(node('p','Offline exploration and private notes are still available.'))
+    summary.append(guide)
+   }
    if(budget){
     const out=node('details')
     out.append(node('summary','Inspect allowed evidence before sending'),node('pre',JSON.stringify({scope:w.scope,tools:preview.safe},null,2)))
     summary.append(out,node('p','Maximum '+budget+' calls · 1,200 output tokens each · no retries. Pricing depends on your Sarvam plan.'))
    }
-   const launch=button(budget?'Confirm up to '+budget+' paid calls':'Run offline',async()=>{
+   const launch=button(budget?(budget===1?'Confirm Quick · 1 paid call':'Confirm Deep · up to 4 paid calls'):'Run offline',async()=>{
     launch.disabled=action.disabled=true
     for(const el of [search,tool,target,heard,mode])el.disabled=true
     try{
-     const {id}=await api(prefix+'runs',{token,confirm_calls:budget})
+     const execution=api(prefix+'runs',{token,confirm_calls:budget})
+     let failure
+     if(response.hosted)execution.catch(e=>{failure=e})
+     const id=response.hosted?token:(await execution).id
      const status=node('p'),cancel=button('Stop further calls',()=>api(prefix+'runs/'+id+'/cancel',{}),'link')
      summary.replaceChildren(status,cancel)
      while(true){
+      if(failure)throw failure
       if(!result.isConnected){await api(prefix+'runs/'+id+'/cancel',{});break}
       const run=await api(prefix+'runs/'+id)
       status.textContent=run.status+' · '+run.calls+' requests · '+run.events.map(k=>w.names[k]).join(' → ')
       if(!['running','checking'].includes(run.status)){
        cancel.remove()
+       if(response.hosted&&run.status==='failed'){await execution;status.textContent='Investigation failed. Refresh the evidence before trying again.'}
        if(run.warning)summary.append(node('p',run.warning))
-       if(run.result)render(result,run.result,w,id)
+       if(run.result)render(result,run.result,w,id,notes)
        break
       }
       await new Promise(resolve=>setTimeout(resolve,1000))
      }
     }finally{action.disabled=false;for(const el of [search,tool,target,heard,mode])el.disabled=false}
    },'primary')
-   summary.append(launch);result.append(summary)
+   summary.append(launch);result.append(summary);summary.scrollIntoView({block:'nearest'})
   },'primary')
   controls.onchange=()=>result.replaceChildren()
   search.addEventListener('input',()=>result.replaceChildren())
-  panel.append(field('Ask in your own words · matched locally',search),prompt,controls,action)
-  box.append(panel,result)
+  panel.append(field('Ask in your own words · matched locally',search),prompt,controls,modeHelp,action,button('Review notes ↓',()=>notes.focus(),'link'))
+  box.append(panel,noteArea,result)
  }
  return {open}
 })()

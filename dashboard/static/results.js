@@ -26,7 +26,7 @@ function render(data){
   }
   return
  }
- $('#leave').hidden=false
+ $('#leave').hidden=mode!=='judge'
  report.append(make('h1','What did listeners hear?'),make('p','Cleared judgments, released in groups of five sessions per language. Each target needs ten judgments from five sessions. Small cells and complements are withheld.'))
  const pick=make('select');pick.id='language';pick.ariaLabel='Study language'
  for(const [name,langs] of methods){
@@ -74,9 +74,29 @@ function render(data){
  report.append(download)
  if(prior==='language')pick.focus({preventScroll:true})
 }
-function lock(){
+const form=$('form'),invite=$('#invite'),reveal=$('#reveal'),submit=$('button[type=submit]'),feedback=$('#feedback')
+const wave=$('.intro svg')
+for(let i=0;i<60;i++){
+ const bar=document.createElementNS(wave.namespaceURI,'rect')
+ const h=5+Math.abs(Math.sin(i*.19)**2*Math.cos(i*.84))*74
+ for(const [key,value] of Object.entries({x:6*i,y:43-h/2,width:4,height:h,rx:2,fill:i<30?'#ffb784':'#8fd8c4'}))bar.setAttribute(key,value)
+ wave.append(bar)
+}
+function conceal(){
+ invite.type='password';reveal.textContent='Show';reveal.setAttribute('aria-pressed','false')
+}
+reveal.onclick=()=>{
+ if(invite.type==='text')conceal()
+ else{invite.type='text';reveal.textContent='Hide';reveal.setAttribute('aria-pressed','true')}
+}
+function errorHint(text){
+ feedback.textContent=text;invite.setAttribute('aria-invalid',String(Boolean(text)))
+}
+invite.oninput=()=>errorHint('')
+function lock(error=''){
  code='';latest=null;pending?.abort();report.replaceChildren();$('form').hidden=false
- $('#leave').hidden=true;statusLine.textContent='Invitation required';$('input').value=''
+ $('#leave').hidden=$('#refresh').hidden=true;statusLine.textContent='Invitation only'
+ invite.value='';conceal();errorHint(error);invite.focus({preventScroll:true})
 }
 async function refresh(){
  if(pending||document.hidden)return
@@ -85,20 +105,31 @@ async function refresh(){
  const timer=setTimeout(()=>controller.abort(),12000)
  try{
   const response=await fetch('/api/results',{cache:'no-store',signal:controller.signal,headers:code?{Authorization:'Bearer '+code}:{}})
-  if(response.status===401){lock();return}
+  if(controller.signal.aborted)return
+  if(response.status===401){lock(code?'Code not accepted. Check your invitation or ask the organizer for a new code.':'');return}
   if(!response.ok)throw Error()
   const data=await response.json()
   if(controller.signal.aborted)return
-  $('form').hidden=true
-  if(!latest||JSON.stringify([latest.rows,latest.approved])!==JSON.stringify([data.rows,data.approved]))render(data)
+  form.hidden=true;$('#refresh').hidden=false;errorHint('')
+  if(!latest||latest.mode!==data.mode||JSON.stringify([latest.rows,latest.approved])!==JSON.stringify([data.rows,data.approved]))render(data)
   latest=data
   statusLine.textContent='Updated '+new Date(data.captured).toLocaleTimeString()+' · every 30 s'
- }catch{statusLine.textContent=latest?'Stale · last updated '+new Date(latest.captured).toLocaleTimeString():'Unavailable · retry'}
- finally{clearTimeout(timer);pending=null}
+ }catch{
+  if(!form.hidden)lock('Unable to reach the report. Check your connection and try again.')
+  else if(!controller.signal.aborted)statusLine.textContent=latest?'Stale · last updated '+new Date(latest.captured).toLocaleTimeString():'Unavailable · retry'
+ }finally{clearTimeout(timer);pending=null;submit.disabled=invite.disabled=reveal.disabled=false;submit.textContent='Open results →'}
 }
-$('form').onsubmit=e=>{e.preventDefault();code=$('input').value.trim();$('input').value='';refresh()}
-$('#leave').onclick=lock;$('#refresh').onclick=refresh
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
+form.onsubmit=e=>{
+ e.preventDefault()
+ if(pending)return
+ const value=invite.value.trim()
+ if(value.length<32){errorHint('Paste the complete invitation code.');invite.focus();return}
+ code=value;invite.value='';conceal();errorHint('')
+ submit.disabled=invite.disabled=reveal.disabled=true;submit.textContent='Checking code…'
+ refresh()
+}
+$('#leave').onclick=()=>lock();$('#refresh').onclick=refresh
+document.addEventListener('visibilitychange',()=>{if(form.hidden)refresh();else conceal()})
 window.addEventListener('pagehide',()=>{if(code)lock()})
 setInterval(()=>{if($('form').hidden)refresh()},30000)
 refresh()

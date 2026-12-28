@@ -36,6 +36,30 @@ def test_public_and_private(monkeypatch):
     dashboard.cache.clear()
 
 
+def test_public_results_are_explicit_and_exclude_private_history(monkeypatch):
+    dashboard.cache.clear()
+    client = TestClient(dashboard.app)
+    monkeypatch.setenv("DASHBOARD_MODE", "public_results")
+    monkeypatch.delenv("JUDGE_INVITE_HASHES", raising=False)
+    monkeypatch.setenv("APPROVED_RESULTS", "never read private exports")
+    row = dict(lang="ta", target="sad", sessions=10, votes=10, recognized=5, breakdown=None)
+
+    def query(mode):
+        assert mode == "judge"
+        return [dict(row, extra="private")]
+
+    monkeypatch.setattr(dashboard, "query", query)
+    response = client.get("/api/results")
+    assert response.status_code == 200
+    assert response.json()["rows"] == [row]
+    assert response.json()["approved"] == []
+    assert response.json()["mode"] == "public_results"
+    assert "no-store" in response.headers["cache-control"]
+    monkeypatch.setenv("DASHBOARD_MODE", "judge")
+    assert client.get("/api/results?mode=public_results").status_code == 401
+    dashboard.cache.clear()
+
+
 @pytest.mark.skipif(
     os.getenv("TEST_TEMP_PG") != "1", reason="Requires temporary PostgreSQL"
 )

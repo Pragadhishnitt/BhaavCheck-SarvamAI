@@ -51,26 +51,85 @@ function openRecording(cid){
   track.tabIndex=-1;track.focus({preventScroll:true})
  }
 }
-function examineClip(clip,blind=false){
- const wrap=node('details')
+function sampleSize(r){
+ return quantity(r.votes,'vote')+' from '+quantity(r.sessions,'session')
+}
+const minLabel=scope=>(scope.min_votes??10)+' votes from '+(scope.min_sessions??5)+' sessions'
+const validSample=(v,n)=>Number.isInteger(v)&&Number.isInteger(n)&&v>=3&&v<=10000&&n>=2&&n<=v
+let sample={min_votes:3,min_sessions:2}
+try{
+ const stored=JSON.parse(localStorage.getItem('bc.evidenceMinimum'))
+ if(validSample(stored?.min_votes,stored?.min_sessions))sample={min_votes:stored.min_votes,min_sessions:stored.min_sessions}
+}catch{}
+function fillSample(v,n){$('#minVotes').value=v;$('#minSessions').value=n;$('#minSessions').setCustomValidity('')}
+fillSample(sample.min_votes,sample.min_sessions)
+$('#sampleLabel').textContent=minLabel(sample)
+$('#sampleDemo').onclick=()=>fillSample(3,2)
+$('#sampleStandard').onclick=()=>fillSample(10,5)
+$('#sampleForm').oninput=()=>$('#minSessions').setCustomValidity('')
+$('#sampleForm').onsubmit=e=>{
+ e.preventDefault()
+ const v=$('#minVotes').valueAsNumber,n=$('#minSessions').valueAsNumber
+ if(!validSample(v,n)){
+  $('#minSessions').setCustomValidity('The session minimum cannot exceed the vote minimum.')
+  $('#minSessions').reportValidity();return
+ }
+ if($('.noteArea textarea')?.value.trim()&&!confirm('Changing settings clears the draft note. Continue?'))return
+ sample={min_votes:v,min_sessions:n}
+ try{localStorage.setItem('bc.evidenceMinimum',JSON.stringify(sample))}catch{}
+ $('#sampleLabel').textContent=minLabel(sample)
+ $('#sampleSettings').open=false
+ findings(true)
+}
+function shortfall(r,scope=reportData.workbench.scope){
+ const votes=scope.min_votes??10,sessions=scope.min_sessions??5
+ const needs=[]
+ if(r.votes<votes)needs.push(quantity(votes-r.votes,'more vote'))
+ if(r.sessions<sessions)needs.push(quantity(sessions-r.sessions,'more session'))
+ return needs.length?'Needs '+needs.join(' and '):'Meets sample minimum'
+}
+function examineClip(clip,blind=false,scope=reportData.workbench.scope){
+ const wrap=node('details','','clipEvidence')
  const audio=node('audio')
  audio.controls=true;audio.preload='none'
  audio.onplay=()=>document.querySelectorAll('audio').forEach(a=>{if(a!==audio)a.pause()})
  const body=node('div')
- wrap.append(node('summary',blind?'Listen to recording':clip.wording+' · Take '+clip.take_no+' · '+clip.votes+' judgments'),audio,body)
+ wrap.append(node('summary',blind?'Listen to recording':'Text '+clip.wording+' · Take '+clip.take_no+' · '+sampleSize(clip)),audio,body)
  wrap.ontoggle=()=>{
   if(!wrap.open){audio.pause();return}
   if(!audio.getAttribute('src'))audio.src='/api/admin/clips/'+encodeURIComponent(clip.group)+'/audio'
  }
  const describe=()=>{
-  body.replaceChildren(node('p',clip.sentence),node('p',voiceName(clip.voice)+' · '+labelOf(clip.intended_emotion)+' · '+clip.duration.toFixed(1)+' s'),
-   node('small',clip.supported?rate(clip.correct,clip.votes)+' recognized':'Too few to conclude'),
-   node('p',Object.entries(clip.heard).map(([k,n])=>labelOf(k)+' '+n).join(' · ')),
-   node('small',(clip.per_sentence?'Per sentence':'Passage')+' · '+clip.protocols.map(x=>x==='2'?'Early answers':'Full playback').join(', ')),
-   node('small',clip.bulk?'Bulk approved · individual review unverified':clip.reviewed?'Owner reviewed':'Review pending'),node('code',clip.request_id||'Trace unavailable'),
-   button('Open in Library →',()=>openRecording(clip.group),'link'))
+  const counts=node('div','','heardCounts')
+  for(const k of chartNames){
+   const count=clip.heard[k]
+   const cell=node('span','',!count?'zero':k===clip.intended_emotion?'match':k==='unsure'?'uncertain':'other')
+   cell.append(node('small',labelOf(k)),node('strong',String(count)))
+   counts.append(cell)
+  }
+  const facts=node('dl','','takeFacts')
+  for(const [name,value] of [
+   ['Voice',voiceName(clip.voice)],['Length',clip.duration.toFixed(1)+' s'],
+   ['Emotion tag',clip.per_sentence?'Per sentence':'Whole passage'],
+   ['Playback',clip.protocols.map(x=>x==='2'?'Early answers':'Full playback').join(', ')],
+   ['Review',clip.bulk?'Bulk approved · individual check unverified':clip.reviewed?'Owner reviewed':'Review pending']
+  ])facts.append(node('dt',name),node('dd',value))
+  const trace=node('dd')
+  trace.append(node('code',clip.request_id||'Trace unavailable'))
+  if(clip.request_id)trace.append(button('Copy',async e=>{
+   const btn=e.currentTarget
+   try{await navigator.clipboard.writeText(clip.request_id);btn.textContent='Copied'}
+   catch{btn.textContent='Select the ID to copy'}
+  },'link'))
+  facts.append(node('dt','Request ID'),trace)
+  body.replaceChildren(node('small',langName(clip.study_language)+' · Text '+clip.wording+' · Take '+clip.take_no,'kicker'),
+   node('p',clip.sentence,'takeSentence'),node('b',labelOf(clip.intended_emotion)+' requested · '+clip.correct+' of '+clip.votes+' recognized'),
+   node('p',sampleSize(clip)),counts,
+   node('small',clip.supported?'Meets the minimum of '+minLabel(scope):shortfall(clip,scope)+' to reach '+minLabel(scope)+'. Treat this take as preliminary.',clip.supported?'sampleOk':'sampleLow'),
+   facts,button('Open in Library →',()=>openRecording(clip.group),'link'))
  }
- if(blind)body.append(button('Reveal details',describe,'link'));else describe()
+ if(blind)body.append(button('Reveal details',describe,'link'))
+ else wrap.addEventListener('toggle',()=>{if(wrap.open&&!body.childElementCount)describe()})
  return wrap
 }
 function investigate(target,tool='get_emotion_breakdown',heard=''){
@@ -84,7 +143,7 @@ function inspectCell(w,row,heard){
  const recordings=Object.values(w.details).filter(c=>c.intended_emotion===row.group&&(!heard||c.heard[heard]))
  body.replaceChildren(node('small','OWNER EVIDENCE · '+row.ref,'kicker'),
   node('h2',labelOf(row.group)+(heard?' → '+labelOf(heard):'')+' · '+(heard?row.heard[heard]+' of ':'')+row.votes+' votes'),
-  node('p',row.sessions+' sessions for this target · '+recordings.length+' contributing takes. '+(row.supported?'':'Too few to conclude.')),
+  node('p',row.sessions+' sessions for this target · '+recordings.length+' contributing takes. '+(row.supported?'':shortfall(row)+'.')),
   button('Investigate this pattern →',()=>investigate(row.group,'get_emotion_breakdown',heard),'primary'))
  for(const c of recordings)body.append(examineClip(c))
  dialog.showModal()
@@ -98,11 +157,11 @@ function recognition(w){
  panel.append(legend)
  for(const r of w.matrix){
   const b=rowBar(labelOf(r.group),[[r.correct,sea],[r.confused,rust],[r.unsure,stone]],r.votes,
-   r.votes?rate(r.correct,r.votes)+' · '+r.votes+(r.supported?'':' *'):'No votes',()=>inspectCell(w,r))
+   r.votes?rate(r.correct,r.votes)+' · '+quantity(r.votes,'vote')+(r.supported?'':' · preliminary'):'No votes',()=>inspectCell(w,r))
   b.title=r.correct+' recognized · '+r.confused+' confused · '+r.unsure+' uncertain';b.ariaLabel=labelOf(r.group)+' '+b.title
   panel.append(b)
  }
- panel.append(node('small','* Limited evidence. Select a row for counts and recordings.'))
+ panel.append(node('small','Preliminary rows fall below '+minLabel(w.scope)+'. Select a row to inspect recordings.'))
  return panel
 }
 function svgEl(tag,attrs={},text){
@@ -216,13 +275,13 @@ function matrixChart(w,flow=false){
  return panel
 }
 function coverage(w){
- const panel=card('Research coverage','Votes by language · Current selection below ten votes per take')
+ const panel=card('Research coverage','Votes by language · Goal of '+w.scope.min_votes+' votes per take')
  const max=Math.max(1,...w.coverage.map(c=>c.votes))
  for(const c of w.coverage){
   const btn=rowBar(langName(c.group),[[c.votes,ink]],max,c.votes?c.votes+' votes':'Awaiting votes',()=>{
    $('#studyLanguage').value=c.group;$('#cohort').value='all';findings()
   })
-  panel.append(btn,node('small',(c.paused?'Paused · ':'')+c.ready+' of '+c.selected+' takes at 10+ · '+c.gap+' judgments needed in this slice'))
+  panel.append(btn,node('small',(c.paused?'Paused · ':'')+c.ready+' of '+c.selected+' takes at '+w.scope.min_votes+'+ · '+c.gap+' judgments needed in this slice'))
  }
  if(w.scope.language!=='all'&&w.scope.language!=='self'){
   const deficits=w.coverage[0]?.deficits||[]
@@ -258,11 +317,11 @@ function overview(w){
    button('Investigate '+leader.group+' →',()=>investigate(leader.group)))
  }else{
   feature.append(node('h2',single?'We need more evidence.':'Which feelings come through?'),
-   node('p',single?'Aim for ten judgments and five sessions for each requested emotion.':'Select a language to investigate its most common confusions. Pooled results reflect the number of votes, not equal weights per language.'),
+   node('p',single?'Aim for '+minLabel(w.scope)+' for each requested emotion.':'Select a language to investigate its most common confusions. Pooled results reflect the number of votes, not equal weights per language.'),
    button('Explore emotions →',()=>showReport('Emotions')))
  }
  grid.append(feature,coverage(w),matrixChart(w),recognition(w))
- const map=card('Coverage by requested emotion','A check marks at least 10 votes from 5 sessions. Numbers are votes.')
+ const map=card('Coverage by requested emotion','A check marks at least '+minLabel(w.scope)+'. Numbers are votes.')
  table(map,'Language coverage',w.coverage.map(c=>Object.fromEntries([['language',langName(c.group)],...c.targets.map(t=>[t.group,t.votes+(t.supported?' ✓':'')])])),['language',...emotions])
  const low=node('div','','rgrid');low.append(timeline(w),map)
  const languages=node('div','','languageIndex')
@@ -293,26 +352,52 @@ function axis(items,current,action){
  }
  return box
 }
+const compareHelp={
+ check_take_consistency:'Same experiment, voice and text. Does the emotion come through consistently across separate recordings?',
+ compare_voices:'Same text and generation settings. Compare the voices within each matched set.',
+ compare_voice_languages:'Group voices by their ID language tag, such as ta for Tamil. Voice identity and style can also differ.',
+ compare_languages:'Linked translations of the same source. Choose an all-language view to compare. Voices may differ.',
+ compare_wordings:'Each W code groups one exact text in one language. Other factors such as voice may vary.',
+ analyze_text_cues:'Prism predicts emotion from the words alone. Compare this with how the recordings were heard.',
+ analyze_naturalness:'Reported means the listener flagged robotic speech on that vote. The bar measures emotion recognition.',
+ analyze_word_errors:'Reported means the listener flagged a word error. Unflagged means no error was reported on that vote.',
+ analyze_duration:'Compare recognition for clips under 10 seconds and longer clips. Duration alone cannot explain a difference.',
+ analyze_fading:'Needs matched 1, 2, 4 and 6 sentence clips, each at least 10 seconds with full playback. Fading requires a separate question about the ending.',
+ compare_audiences:'Matched means the listener reported the study language as their first language.'
+}
+function groupLabel(tool,key){
+ if(tool==='check_take_consistency')return 'Take '+key
+ if(tool==='compare_languages'||tool==='compare_voice_languages')return langName(key)
+ if(tool==='compare_wordings')return 'Text '+key
+ if(tool==='analyze_fading')return quantity(Number(key),'sentence')
+ return key
+}
 function comparisons(w,view){
  const tools=w.tools[focusTarget],box=$('#report')
- box.append(axis(emotions,focusTarget,k=>{focusTarget=k;showReport(view)}))
+ const guide=card('How often did listeners hear '+labelOf(focusTarget)+'?',
+  'Each bar shows the share of votes matching the requested emotion. Select a row to inspect the evidence. One session can include several votes.')
+ if(view==='Voices & Takes')guide.append(node('p','W11 means the 11th text in this filtered snapshot. Take 3 is the third recording for that experiment and emotion. Compare takes within the same set.'))
+ guide.append(node('p','Each group needs at least '+minLabel(w.scope)+'. Smaller samples are preliminary. Meeting the minimum does not establish a cause.','sub'),
+  axis(emotions,focusTarget,k=>{focusTarget=k;showReport(view)}))
+ box.append(guide)
  const grid=node('div','','rgrid')
  for(const name of view==='Voices & Takes'?['check_take_consistency','compare_voices','compare_voice_languages','compare_languages','compare_wordings','analyze_text_cues']:['analyze_naturalness','analyze_word_errors','analyze_duration','analyze_fading','compare_audiences']){
-  const list=tools[name],panel=card(w.names[name],
-   name==='analyze_fading'?'Requires matched legacy end judgments for 1, 2, 4 and 6 sentences, each at least ten seconds.':
-   name==='analyze_text_cues'?'Prism predicts wording alone. No additional provider requests.':
-   name==='compare_languages'?'Same source and target. Voices and translations can differ.':
-   name==='compare_voice_languages'?'Voice ID language code. Style and identity may differ.':'Observed recognition · * insufficient support')
-  if(!list.length)panel.append(node('p','No matched data in this selection.'))
+  const list=tools[name],panel=card(w.names[name],compareHelp[name])
+  if(!list.length)panel.append(node('p','No matching groups for these filters.','sampleLow'))
+  else if(list.length===1)panel.append(node('p','Only one group has votes. A comparison needs at least two.','sampleLow'))
+  else if(list.some(r=>!r.supported))panel.append(node('small','Groups meeting the minimum · '+list.filter(r=>r.supported).length+' of '+list.length,'sampleLow'))
   const renderRow=r=>{
-   const el=node('div')
-   const b=rowBar(r.group,[[r.correct,sea]],r.votes,rate(r.correct,r.votes)+' · '+r.votes+(r.supported?'':' *'),()=>{
+   const el=node('div','','compareRow')
+   const label=groupLabel(name,r.group)
+   const b=rowBar(label,[[r.correct,r.supported?sea:'#ab651f']],r.votes,rate(r.correct,r.votes),()=>{
     const dialog=$('#inspectEvidence'),body=dialog.querySelector('div')
-    body.replaceChildren(node('small',w.snapshot+' · '+w.names[name]),node('h2',r.group+' · '+r.correct+' of '+r.votes+' recognized'),
-     node('p',r.sessions+' sessions. These recordings show their full counts in this selection.'),
-     ...r.clips.map(cid=>examineClip(w.details[cid])))
+    body.replaceChildren(node('small',w.names[name]+' · '+labelOf(focusTarget)+' requested','kicker'),node('h2',label+' · '+r.correct+' of '+r.votes+' recognized'),
+     node('p',sampleSize(r)+' · '+shortfall(r)),node('p','These takes show all their votes in the current filters. The selected group may include only some of those votes.'),
+     ...r.clips.map(cid=>examineClip(w.details[cid])),node('small','Snapshot '+w.snapshot))
     dialog.showModal()
    })
+   b.append(node('small',r.correct+' of '+quantity(r.votes,'vote')+' recognized · '+quantity(r.sessions,'session'),'compareCounts'))
+   if(!r.supported)b.append(node('small',shortfall(r),'sampleLow'))
    el.append(b)
    return el
   }
@@ -320,7 +405,10 @@ function comparisons(w,view){
    for(const id of new Set(list.map(r=>r.block))){
     const group=list.filter(r=>r.block===id),fold=node('details')
     const recordings=group.flatMap(r=>r.clips.map(cid=>w.details[cid]))
-    fold.append(node('summary','Set '+id+' · '+recordings.length+' takes'+(group.every(r=>r.supported)?'':' · too few to conclude')))
+    const first=recordings[0]
+    const text=name==='compare_languages'?'Linked translations':langName(first.study_language)+' · Text '+first.wording
+    fold.append(node('summary','Set '+id+' · '+text+' · '+quantity(recordings.length,'take')+(group.every(r=>r.supported)?'':' · Preliminary')),
+     node('p',first.sentence),node('small',name==='check_take_consistency'?voiceName(first.voice):'Compare within this set'))
     const blind=node('div')
     blind.append(button('Blind compare',()=>{
      const shuffled=recordings.slice()
@@ -330,7 +418,7 @@ function comparisons(w,view){
     fold.append(blind,...group.map(renderRow));panel.append(fold)
    }
   }else for(const r of list)panel.append(renderRow(r))
-  panel.append(button('Investigate →',()=>investigate(focusTarget,name),'link'))
+  if(list.length)panel.append(button('Investigate →',()=>investigate(focusTarget,name),'link'))
   grid.append(panel)
  }
  box.append(grid)
@@ -347,7 +435,7 @@ function showReport(view){
  const method=r.method==='self_reported'?'Self-reported · no listening checks':'Two listening checks passed'
  box.replaceChildren(node('span',method+'  /  '+new Date(w.captured).toLocaleString()+'  /  '+w.protocols.map(x=>(x.group==='2'?'Early answers':'Full playback')+' '+x.votes).join(' · '),'stamp'))
  if(!w.total.votes)box.append(node('p','No eligible votes in this selection yet.'))
- else if(!w.total.supported)box.append(node('p','Too few to conclude. At least 10 judgments and 5 sessions are needed.'))
+ else if(!w.total.supported)box.append(node('p','Preliminary sample · '+shortfall(w.total)+' to reach '+minLabel(w.scope)+'.'))
  if(view==='Overview')overview(w)
  if(view==='Emotions'){
   const grid=node('div','','rgrid');grid.append(matrixChart(w),recognition(w));box.append(grid,matrixChart(w,true))
@@ -356,9 +444,9 @@ function showReport(view){
  if(view==='Voices & Takes'){
   comparisons(w,view)
   const lookup=card('Inspect a recording')
-  const input=node('input');input.type='search';input.placeholder='Search recording text, voice or request ID';input.ariaLabel=input.placeholder
+  const input=node('input');input.type='search';input.placeholder='Search W code, text, voice or request ID';input.ariaLabel=input.placeholder
   const list=node('div')
-  const choices=Object.values(w.details).map(x=>({x,key:[x.voice,x.sentence,x.request_id].join(' ').toLowerCase()}))
+  const choices=Object.values(w.details).map(x=>({x,key:[x.wording,x.voice,x.sentence,x.request_id].join(' ').toLowerCase()}))
   input.oninput=()=>{
    const query=input.value.toLowerCase()
    const hits=choices.filter(c=>c.key.includes(query))
@@ -405,7 +493,7 @@ function snapshotFor(path,force=false){
  return entry.result
 }
 function reportPath(){
- return 'results?'+new URLSearchParams({language:$('#studyLanguage').value,audience:$('#audience').value,protocol:$('#protocol').value,cohort:$('#cohort').value})
+ return 'results?'+new URLSearchParams({...sample,language:$('#studyLanguage').value,audience:$('#audience').value,protocol:$('#protocol').value,cohort:$('#cohort').value})
 }
 window.prepareOverview=()=>snapshotFor(reportPath())
 async function findings(force=false){

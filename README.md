@@ -107,7 +107,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
 Open **[Studio → Sign in](http://127.0.0.1:8765/admin)** with your admin password. An empty Library is expected on a fresh install. The [health check](http://127.0.0.1:8765/health) should return `{"ready":true}`.
 
 > [!WARNING]
-> Keep the Studio on `127.0.0.1`. The local lab can reveal experiment details without signing in. Only the [voter and review services](vercel.json) belong in the hosted deployment.
+> Keep the Studio on `127.0.0.1`. The local lab can reveal experiment details without signing in. The [voter and review project](vercel.json) remains separate. For a trusted operator deployment use the [dedicated hosted Studio](docs/hosted-studio.md).
 
 ### 5. Try the player without spending credits
 

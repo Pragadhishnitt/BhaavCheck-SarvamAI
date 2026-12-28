@@ -35,7 +35,7 @@ def digest(value):
     ]
 
 
-def stats(group, rows):
+def stats(group, rows, minimum=(10, 5)):
     counts = Counter(v["heard_emotion"] for v in rows)
     n = len(rows)
     correct = sum(v["heard_emotion"] == v["intended_emotion"] for v in rows)
@@ -47,7 +47,7 @@ def stats(group, rows):
         correct=correct,
         confused=n - correct - counts["unsure"],
         unsure=counts["unsure"],
-        supported=n >= 10 and sessions >= 5,
+        supported=n >= minimum[0] and sessions >= minimum[1],
         heard={key: counts[key] for key in LABELS},
         robotic=sum(bool(v["flag_robotic"]) for v in rows),
         wrong_word=sum(bool(v["flag_wrong_word"]) for v in rows),
@@ -61,9 +61,9 @@ def groups(votes, key):
     return result
 
 
-def by(votes, key):
+def by(votes, key, minimum=(10, 5)):
     return [
-        dict(stats(k, rows), clips=sorted({r["clip_id"] for r in rows}))
+        dict(stats(k, rows, minimum), clips=sorted({r["clip_id"] for r in rows}))
         for k, rows in sorted(groups(votes, key).items())
     ]
 
@@ -84,7 +84,7 @@ def origin(voice):
     return match[1] if match else "unknown"
 
 
-def comparisons(rows):
+def comparisons(rows, minimum=(10, 5)):
     """Stratify on actual shared settings. No inferred translations from similar strings."""
     output = {}
 
@@ -99,7 +99,7 @@ def comparisons(rows):
             for name, subset in sorted(parts.items()):
                 found.append(
                     dict(
-                        stats(str(name), subset),
+                        stats(str(name), subset, minimum),
                         block=number,
                         clips=sorted({v["clip_id"] for v in subset}),
                     )
@@ -139,6 +139,12 @@ def comparisons(rows):
 
 
 def build(votes, inventory, scope, rounds, captured):
+    from functools import partial
+
+    scope = {"min_votes": 10, "min_sessions": 5, **scope}
+    minimum = (scope["min_votes"], scope["min_sessions"])
+    measure = partial(stats, minimum=minimum)
+    split_by = partial(by, minimum=minimum)
     votes = sorted(votes, key=lambda r: (r["listener_id"], r["clip_id"]))
     for v in votes:
         v["origin"] = origin(v["voice"])
@@ -159,16 +165,16 @@ def build(votes, inventory, scope, rounds, captured):
     for v in votes:
         v["wording"] = codes[v["study_language"], v["sentence"]]
     targets = groups(votes, lambda r: r["intended_emotion"])
-    matrix = [dict(stats(t, targets[t]), ref=f"{snapshot}-{t}") for t in EMOTIONS]
+    matrix = [dict(measure(t, targets[t]), ref=f"{snapshot}-{t}") for t in EMOTIONS]
     counts = Counter(v["clip_id"] for v in votes)
     coverage = []
     for lang, record in inventory.items():
         rows = [v for v in votes if v["study_language"] == lang]
         clips = record["clips"]
-        missing = [max(0, 10 - counts[c]) for c in clips]
+        missing = [max(0, max(minimum) - counts[c]) for c in clips]
         coverage.append(
             dict(
-                stats(lang, rows),
+                measure(lang, rows),
                 selected=len(clips),
                 ready=missing.count(0),
                 deficits=[
@@ -179,7 +185,7 @@ def build(votes, inventory, scope, rounds, captured):
                 gap=sum(missing),
                 paused=record["paused"],
                 targets=[
-                    stats(t, [r for r in rows if r["intended_emotion"] == t])
+                    measure(t, [r for r in rows if r["intended_emotion"] == t])
                     for t in EMOTIONS
                 ],
             )
@@ -203,31 +209,33 @@ def build(votes, inventory, scope, rounds, captured):
             )
         }
         details[cid].update(
-            stats(cid, values),
+            measure(cid, values),
             bulk=bool(v.get("bulk")),
             per_sentence=bool(json.loads(v["settings"] or "{}").get("per_sentence")),
             protocols=sorted({r["protocol"] for r in values}),
             config=v["config"],
         )
 
-    comparisons_by_tool = comparisons(votes)
+    comparisons_by_tool = comparisons(votes, minimum)
     tools = {}
     for t in EMOTIONS:
         subset = targets[t]
         tools[t] = {
-            "compare_wordings": by(subset, lambda v: v["wording"]),
-            "analyze_text_cues": by(subset, lambda v: v["prediction"] or "No cue"),
-            "analyze_naturalness": by(
+            "compare_wordings": split_by(subset, lambda v: v["wording"]),
+            "analyze_text_cues": split_by(
+                subset, lambda v: v["prediction"] or "No cue"
+            ),
+            "analyze_naturalness": split_by(
                 subset, lambda v: "Reported" if v["flag_robotic"] else "Unflagged"
             ),
-            "analyze_word_errors": by(
+            "analyze_word_errors": split_by(
                 subset, lambda v: "Reported" if v["flag_wrong_word"] else "Unflagged"
             ),
-            "analyze_duration": by(
+            "analyze_duration": split_by(
                 subset,
                 lambda v: "10s or longer" if v["duration"] >= 10 else "Under 10s",
             ),
-            "compare_audiences": by(
+            "compare_audiences": split_by(
                 subset, lambda v: "Matched" if v["native"] else "Other"
             ),
         }
@@ -235,7 +243,7 @@ def build(votes, inventory, scope, rounds, captured):
             tools[t][name] = [
                 x for x in rows if details[x["clips"][0]]["intended_emotion"] == t
             ]
-    dates = by(
+    dates = split_by(
         votes,
         lambda v: datetime.fromtimestamp(
             v["completed_at"], timezone(timedelta(hours=5, minutes=30))
@@ -248,12 +256,12 @@ def build(votes, inventory, scope, rounds, captured):
         captured=captured,
         scope=scope,
         rounds=rounds,
-        total=stats("All", votes),
+        total=measure("All", votes),
         matrix=matrix,
         coverage=coverage,
         details=details,
         timeline=dates,
-        protocols=by(votes, lambda v: v["protocol"]),
+        protocols=split_by(votes, lambda v: v["protocol"]),
         tools=tools,
         names=TOOLS,
         reviewed=all(v["reviewed"] for v in votes),

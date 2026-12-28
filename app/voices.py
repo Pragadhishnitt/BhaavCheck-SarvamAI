@@ -12,10 +12,13 @@ def load_catalogue():
     path = Path(
         os.getenv("BHAAVCHECK_VOICE_FILE") or lab.ROOT.parent / "BhaavCheck-Voices.json"
     )
-    if not path.is_file():
+    raw = (
+        os.getenv("STUDIO_VOICE_JSON") if os.getenv("STUDIO_HOSTED") == "true" else None
+    )
+    if not raw and not path.is_file():
         return {}
     result = {}
-    for lang, entry in json.loads(path.read_text(encoding="utf-8")).items():
+    for lang, entry in json.loads(raw or path.read_text(encoding="utf-8")).items():
         names = entry["voices"]
         suggestions = entry.get("suggestions", {})
         if (

@@ -7,7 +7,7 @@ from fractions import Fraction
 from app.lab import EMOTIONS
 
 
-def confusion_brief(rows, language, audience, captured_at):
+def confusion_brief(rows, language, audience, captured_at, minimum=(10,0)):
     """Only accept the grouped confusion table. Keep sparse observations local."""
     counts = {r["group"]: r for r in rows}
     evidence = []
@@ -19,7 +19,7 @@ def confusion_brief(rows, language, audience, captured_at):
             raise ValueError("Inconsistent confusion totals")
         evidence.append(dict(target=target, votes=n, sessions=row.get("listeners", 0),
                              heard=heard, confused=n-heard[target]-heard["unsure"]))
-    key = json.dumps([language, audience, evidence], sort_keys=True)
+    key = json.dumps([language, audience, evidence, minimum], sort_keys=True)
     snapshot = hashlib.sha256(key.encode()).hexdigest()[:16]
     for i, item in enumerate(evidence):
         item["ref"] = f"{snapshot}-{i+1}"
@@ -27,9 +27,8 @@ def confusion_brief(rows, language, audience, captured_at):
                   audience=audience, evidence=evidence, leaders=[])
     if language == "all":
         result["next"] = "Select one language to compare intended emotions."
-    elif any(r["votes"] < 10 for r in evidence):
-        missing = [r["target"] for r in evidence if r["votes"] < 10]
-        result["next"] = "Too few to conclude. Collect at least 10 votes per target for " + ", ".join(missing) + "."
+    elif any(r["votes"] < minimum[0] or r["sessions"] < minimum[1] for r in evidence):
+        result["next"] = f"Preliminary sample. Each emotion needs {minimum[0]} votes from {minimum[1]} sessions."
     elif not any(r["confused"] for r in evidence):
         result["next"] = "No other emotion was selected. Check the uncertain responses separately."
     else:

@@ -43,6 +43,8 @@ class Strict(BaseModel):
 
 
 class Scope(Strict):
+    min_votes: int = Field(default=10, ge=3, le=10000)
+    min_sessions: int = Field(default=5, ge=2, le=10000)
     language: str
     audience: Literal["all", "professional", "native", "other"] = "all"
     protocol: Literal["all", "legacy", "2"] = "all"
@@ -76,6 +78,7 @@ def analyze(w, q):
     selected = q.heard or (choices[0] if choices else "")
     takes = [c for c in w["details"].values() if c["intended_emotion"] == q.target]
     barriers = []
+    minimum = f"{q.scope.min_votes} votes from {q.scope.min_sessions} sessions"
     limits = [
         "Sessions can contain repeated judgments. These are descriptive results.",
         (
@@ -84,6 +87,9 @@ def analyze(w, q):
             else "Two listening checks passed."
         ),
     ]
+    limits.append(
+        f"Exploratory minimum per group · {minimum}. Small samples can be unstable."
+    )
     if len(w["protocols"]) > 1:
         limits.append("Early answers and legacy playback are pooled.")
     if len({c["voice"] for c in takes}) <= 1:
@@ -99,22 +105,18 @@ def analyze(w, q):
     if q.scope.language in ("all", "self") and q.tool != "compare_languages":
         barriers.append("Choose one study language for a finding.")
     if not row["supported"]:
-        barriers.append(
-            "Collect at least 10 judgments from 5 sessions for this target."
-        )
+        barriers.append(f"Collect at least {minimum} for this target.")
     if q.tool == "get_confusion_matrix" and not all(
         r["supported"] for r in w["matrix"]
     ):
-        barriers.append("Each target needs at least 10 votes from 5 sessions.")
+        barriers.append(f"Each target needs at least {minimum}.")
     if q.heard and not row["heard"][q.heard]:
         barriers.append("The selected response has no observations.")
     slices = w["tools"][q.target]
     if q.tool in slices:
         candidates = slices[q.tool]
         if len(candidates) < 2 or not all(c["supported"] for c in candidates):
-            barriers.append(
-                "Need at least two comparable groups with 10 votes and 5 sessions each."
-            )
+            barriers.append(f"Need at least two comparable groups with {minimum} each.")
         if q.tool == "analyze_text_cues" and any(
             c["group"] == "No cue" for c in candidates
         ):
@@ -236,7 +238,7 @@ def analyze(w, q):
             else " No confusion recorded."
         )
     if q.tool == "get_coverage_gaps":
-        observed += f' Current selection needs {sum(c["gap"] for c in w["coverage"])} additional judgments in this slice to reach ten per take.'
+        observed += f' Current selection needs {sum(c["gap"] for c in w["coverage"])} additional judgments in this slice to reach {q.scope.min_votes} per take.'
     return dict(
         observed=observed,
         limits=limits,
@@ -336,6 +338,8 @@ def run_model(q, analysis, budget, job):
         ):
             raise ValueError
         job["calls"] += 1
+        if hasattr(job, "checkpoint"):
+            job.checkpoint()
         message = (
             invoke(messages, tools, max(0.1, deadline - monotonic())).choices[0].message
         )

@@ -17,6 +17,7 @@ from app import lab
 logging.getLogger("httpx").setLevel(logging.WARNING)
 SCHEMA = (lab.ROOT / "migrations/001_studio.sql").read_text()
 HOME = lab.DATA / "studio"
+HOSTED = os.getenv("STUDIO_HOSTED") == "true"
 REMOTE = os.getenv("STUDIO_BACKEND", "local") == "supabase"
 BUCKET = "bhaavcheck-private"
 
@@ -24,7 +25,12 @@ BUCKET = "bhaavcheck-private"
 # Open sockets only on the first hosted operation, never during offline tests.
 pool = ConnectionPool(
     os.getenv("DATABASE_URL", ""),
-    kwargs={"row_factory": dict_row, "sslmode": "require", "connect_timeout": 8},
+    kwargs={
+        "prepare_threshold": None if HOSTED else 5,
+        "row_factory": dict_row,
+        "sslmode": "require",
+        "connect_timeout": 8,
+    },
     min_size=0,
     max_size=4,
     timeout=15,
@@ -40,6 +46,8 @@ def connection():
             raise RuntimeError("Missing DATABASE_URL")
         pool.open()
         with pool.connection() as db:
+            if HOSTED:
+                db.execute("set local search_path = bc_studio, pg_catalog")
             yield db
         return
     else:

@@ -4,7 +4,7 @@ import time
 from collections import defaultdict, deque
 from threading import Lock
 
-from app import voices, dictate, archive
+from app import voices, dictate, archive, hosted_access
 from app.research_agent import routes as agent_routes
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -35,7 +35,9 @@ def csrf(request: Request):
 
 
 def authenticated(request: Request):
-    if not request.session.get("owner"):
+    if not request.session.get("owner") or (
+        store.HOSTED and not hosted_access.valid(request)
+    ):
         raise HTTPException(401, "Sign in again.")
     if request.method != "GET":
         csrf(request)
@@ -47,6 +49,12 @@ class Password(BaseModel):
 
 @router.get("/session")
 def session(request: Request):
+    if (
+        store.HOSTED
+        and request.session.get("owner")
+        and not hosted_access.valid(request)
+    ):
+        request.session.clear()
     return {
         "csrf": request.session.setdefault("csrf", secrets.token_urlsafe()),
         "owner": bool(request.session.get("owner")),
@@ -55,6 +63,9 @@ def session(request: Request):
 
 @router.post("/login", dependencies=[Depends(csrf)])
 def login(request: Request, data: Password):
+    if store.HOSTED:
+        hosted_access.sign_in(request, data.password)
+        return session(request)
     key = request.client.host
     current = time.monotonic()
     with lock:
@@ -80,6 +91,8 @@ private = APIRouter(dependencies=[Depends(authenticated)])
 
 @private.post("/logout")
 def logout(request: Request):
+    if store.HOSTED:
+        hosted_access.revoke(request)
     request.session.clear()
     return {}
 
@@ -120,6 +133,7 @@ def library_response(*, recent):
             version = _library_version
             if (
                 store.REMOTE
+                and not store.HOSTED
                 and recent
                 and _library_cache
                 and time.monotonic() < _library_cache[0]
@@ -127,7 +141,7 @@ def library_response(*, recent):
                 return Response(_library_cache[1], media_type="application/json")
         response = JSONResponse(library())
         with _library_lock:
-            if store.REMOTE and version == _library_version:
+            if store.REMOTE and not store.HOSTED and version == _library_version:
                 _library_cache = (time.monotonic() + 45, response.body)
         return response
 
