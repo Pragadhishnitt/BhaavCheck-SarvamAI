@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Explore Studio · BhaavCheck</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/studio.css">
+<link rel="stylesheet" href="/static/explore.css">
+<script defer src="/static/guest-usage.js"></script>
+<script defer src="/static/explore.js"></script>
+</head>
+<body>
+<header><div class="wrap top">
+<a class="brand" href="/explore"><img width="35" height="35" alt="" src="/static/icon.svg">BhaavCheck</a>
+<nav aria-label="Studio">
+<a href="#results">Results</a><a href="#research">Research</a><a href="#library">Library</a><a href="#create">Create</a><a href="#scenes">Scenes</a><a href="#findings">Findings</a>
+</nav>
+<a class="owner" href="/admin#signin">Owner sign-in ↗</a>
+</div></header>
+<main class="wrap">
+<p id="guestUsage" role="status" hidden></p>
+<div class="intro">
+<div><div class="kicker">Guest Studio · 11 languages</div><h1 id="title" tabindex="-1"></h1>
+<p id="subtitle"></p></div>
+<label>Study language<select id="language"></select></label>
+</div>
+<div class="between summary"><div id="metrics"></div><div><small id="fresh" role="status">Loading published counts…</small> <button id="reload" class="link">↻ Refresh</button></div></div>
+<section id="view-results">
+<div class="grid">
+<article class="panel"><h2>Did listeners hear the intended emotion?</h2>
+<p id="method"></p><div id="chart"></div>
+<small>Select a row to inspect the evidence. “Can’t tell” stays in the denominator.</small></article>
+<aside class="panel focus" id="detail" aria-live="polite"></aside>
+</div>
+<article class="panel languages"><div class="between"><h2>Participation by language</h2><a href="https://bhaavcheck-progress.vercel.app/" target="_blank" rel="noopener">Public tracker ↗</a></div><p>All completed, cleared sessions. Each session includes several votes.</p><div id="coverage"></div></article>
+<details><summary>Why do participation and emotion totals differ?</summary><p>Participation counts all cleared sessions. Results use complete batches of five per language. Each emotion needs at least 10 votes across 5 sessions. A rate appears only when at least five sessions contributed matches and five contributed other responses. We never treat withheld values as zero.</p></details>
+</section>
+<section id="view-research" hidden>
+<div class="grid"><article class="panel">
+<div class="kicker">Live · Sarvam 105B</div>
+<h2>Investigate recognition</h2>
+<label>Requested emotion<select id="target"></select></label>
+<div id="preview"></div>
+<fieldset><legend>Investigation depth</legend>
+<label><input type="radio" name="mode" value="quick" checked> Quick <small>One model response</small></label>
+<label><input type="radio" name="mode" value="deep"> Deep <small>Up to four calls with evidence tools</small></label></fieldset>
+<button id="runGuest" class="primary">Run investigation →</button>
+<p id="running" role="status"></p>
+<small>Uses the host’s credits. Only released counts and study limitations go to Sarvam. No recordings, draft text or notes are sent.</small>
+</article><article class="panel" id="answer" aria-live="polite"></article></div>
+</section>
+<section id="view-library" hidden>
+<p class="notice">Planning to vote? <a href="https://bhaavcheck-voting.vercel.app/languages" target="_blank" rel="noopener">Take the blind test first ↗</a> This library reveals the requested emotions. Reviews here never count as votes.</p>
+<div id="clips" class="grid"></div>
+</section>
+<section id="view-create" hidden>
+<div class="grid"><article class="panel"><h2>Build a comparison</h2>
+<p id="plan"></p><label>Study sentence<textarea rows="4" id="sentence" maxlength="500"></textarea></label>
+<label>Primary emotion<select id="first"></select></label>
+<label>Experiment design<select id="design"><option value="contrast">Contrast emotions</option><option value="voice">Compare voices</option><option value="wording">Compare wording</option><option value="repeat">Repeat a take</option><option value="length">Vary passage length</option><option value="coverage">Recruit more listeners</option></select></label>
+<label id="wording" hidden>Alternative wording<textarea rows="2" id="alternative" maxlength="500"></textarea></label>
+<label id="comparison">Comparison<select id="second"></select></label>
+<label>Repeated takes per condition<select id="repeats"><option>1</option><option>2</option><option selected>3</option></select></label>
+<label><input type="checkbox" id="placement" checked> Repeat the tag for each sentence</label>
+</article><article class="panel"><h2>Generation plan</h2><div id="prompts"></div>
+<button class="primary" id="savePlan">Download draft ↓</button><p>Draft only. Generating or publishing audio requires owner access.</p></article></div>
+</section>
+<section id="view-scenes" hidden>
+<div class="grid"><article class="panel"><h2>Write a dialogue</h2><p>One line per turn. Try the same sentence with two different deliveries.</p>
+<textarea id="dialogue" rows="7" maxlength="3000" aria-label="Scene dialogue"></textarea>
+<label>First speaker<select id="styleA"></select></label><label>Second speaker<select id="styleB"></select></label>
+</article><article class="panel"><h2>Scene script</h2><div id="turns"></div><button id="saveScene" class="primary">Download script ↓</button><p>Keep a copy for later generation in the owner Studio.</p></article></div>
+</section>
+<section id="view-findings" hidden><div id="history"></div></section>
+<footer><span>Guest workspace · Your drafts and findings stay in this tab until reload.</span>
+<a href="https://bhaavcheck-judges.vercel.app/" target="_blank" rel="noopener">Published results ↗</a></footer>
+</main>
+</body>
+</html>

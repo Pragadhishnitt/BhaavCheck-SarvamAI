@@ -19,6 +19,7 @@ def package(dest):
         "app/static/*.js",
         "app/static/*.css",
         "app/static/studio.html",
+        "app/static/explore.html",
         "app/static/icon.svg",
         "voter/main.py",
         "voter/ballot.py",

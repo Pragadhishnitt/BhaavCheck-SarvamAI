@@ -6,6 +6,7 @@
 <link rel="icon" href="/static/icon.svg">
 <title>BhaavCheck · Voice studio</title>
 <link rel="stylesheet" href="/static/studio.css">
+<script defer src="/static/guest-usage.js"></script>
 <script defer src="/static/studio.js"></script>
 <script defer src="/static/check-recorder.js"></script>
 <script defer src="/static/desk.js"></script>
@@ -24,8 +25,15 @@
 <button id="logout" hidden>Sign out ↗</button>
 </div></header>
 <main class="wrap">
+<p id="guestUsage" role="status" hidden></p>
 <form id="login" class="panel" hidden>
-<div class="kicker">PRIVATE WORKSPACE</div><h1>Voice <em>studio</em></h1>
+<div class="kicker" id="workspaceLabel">Private workspace</div><h1>Voice <em>studio</em></h1>
+<div id="exploreEntry" hidden>
+<p>Explore live results across 11 languages, investigate a finding and design your next experiment.</p>
+<a href="/explore">Explore Studio →</a>
+<small>No password needed · Study data is read-only</small>
+<div class="ownerDivider">Owner access</div>
+</div>
 <label>Admin password<input id="password" type="password" autocomplete="current-password" required></label>
 <button class="primary">Sign in →</button>
 </form>

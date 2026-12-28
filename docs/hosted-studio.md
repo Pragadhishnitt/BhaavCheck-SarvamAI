@@ -1,6 +1,21 @@
-# Password-protected Studio
+# Hosted Studio and public exploration
 
-Use this service only for trusted operators. Anyone with the password can hear private recordings, read notes, spend enabled provider credits, review sessions and change study settings. Use a separate installation for another organization. Give general audiences the [aggregate dashboards](reporting.md).
+Reserve owner sign-in for trusted operators. Anyone with the password can hear private recordings, read notes, spend enabled provider credits, review sessions and change study settings. Use a separate installation for another organization. Give general audiences the public guest link or [aggregate dashboards](reporting.md).
+
+## Judge walkthrough
+
+Open [Explore Studio](https://bhaavcheck-studio.vercel.app/explore) directly or choose **Explore Studio** above the admin password. The public page never signs the visitor into Studio.
+
+1. Start with Tamil and select Sad. Open **Published evidence** to verify the numerator, denominator, contributing sessions and snapshot time. Switch languages using the selector or participation cards. Results use the same complete batches and disclosure rules as [public reporting](reporting.md). A hidden rate is unknown. Different study languages are never pooled for emotion recognition.
+2. Choose **Investigate with 105B**. Quick uses one live call. Deep can request more evidence within a four-call budget and can finish early. Guests can investigate a published target only. The server rebuilds the evidence, checks the snapshot, restricts tools to released counts, study limitations and follow-up designs, and checks reference IDs. No custom prompts, unpublished votes or private owner findings go to the model. When no verified answer is available, inspect the published counts.
+3. Open the evidence references in a finding. Download the JSON or Markdown brief before refreshing. **Open draft in Create** starts a local plan. It does not run synthesis. All guest findings, review notes and scene drafts live only in the browser tab.
+4. Visit **Library** after voting. The public audio selection reveals requested emotions. Compare the Tamil or Malayalam pairs with the same script and voice. The library illustrates delivery and cannot identify which individual clips contributed to a published rate. Type a review note and download it, or try the script in **Create** or **Scenes**. Guest notes never reach the real review queue.
+
+## Guest operations
+
+The guest routes are enabled on the canonical hackathon Studio host only. Public dashboards supply the data. The server allows fixed report URLs and fixed response fields. It does not relay private responses. The sample library is an explicitly approved deployment asset outside the checkout. After staging the source, attach only the reviewed public manifest and stripped, sequentially named WAV copies under `app/static/samples/`. Removing a sample from voting does not retract a published copy. Replace the deployed assets separately.
+
+The guest API accepts a language, target, mode and snapshot. It has no authority to save findings or modify the study. It uses the existing provider audit log and separate guest keys in the hosted throttle table. Burst limits are five investigations per source and twenty site-wide per minute. There is no total usage cap. From call 51 onward, guest and owner pages display a shared warning. It counts model call attempts, including Deep steps and failures, and is independent of the Sarvam credit balance. It cannot prevent credit exhaustion. Turning off the existing CHAT or RESEARCH switch and redeploying disables live research for owners and guests.
 
 ## Deployment boundaries
 

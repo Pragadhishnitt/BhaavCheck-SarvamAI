@@ -120,9 +120,17 @@ async function load(recent=false){
 }
 async function start(session){
  csrf=session.csrf
+ if(session.explore){window.guestCounterEnabled=true;guestUsage()}
  $('#loading').hidden=true
  $('#login').hidden=session.owner
- if(!session.owner){$('#password').focus();return}
+ if(!session.owner){
+  if(session.explore){
+   $('#workspaceLabel').textContent='BhaavCheck · Research workbench'
+   $('#exploreEntry').hidden=false
+  }
+  if(!session.explore||location.hash==='#signin')$('#password').focus()
+  return
+ }
  $('#loading').hidden=false
  $('#loading').textContent='Loading your private library…'
  if(location.pathname==='/results')window.prepareOverview?.()

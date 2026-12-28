@@ -58,6 +58,7 @@ def session(request: Request):
     return {
         "csrf": request.session.setdefault("csrf", secrets.token_urlsafe()),
         "owner": bool(request.session.get("owner")),
+        "explore": getattr(request.app.state, "explore", False),
     }
 
 

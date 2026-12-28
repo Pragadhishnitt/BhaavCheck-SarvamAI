@@ -10,7 +10,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app import admin, lab, store
+from app import admin, explore, guest_research, lab, store
 
 host = os.environ["STUDIO_HOST"]
 secret = os.environ["STUDIO_SESSION_SIGNING_KEY"]
@@ -40,6 +40,10 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=[host])
 static = lab.ROOT / "app/static"
 app.mount("/static", StaticFiles(directory=static))
 app.include_router(admin.router)
+if host == explore.HOST:
+    app.state.explore = True
+    app.include_router(explore.router)
+    app.include_router(guest_research.router)
 
 
 @app.get("/")
@@ -73,7 +77,7 @@ async def protect(request: Request, call_next):
         response = JSONResponse(
             {"detail": "Studio temporarily unavailable."}, status_code=503
         )
-    if write:
+    if write and request.url.path.startswith("/api/admin/"):
         admin.invalidate_library()
     response.headers.update(
         {
