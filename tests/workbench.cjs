@@ -57,14 +57,40 @@ async function main(){
    for(const name of ['Overview','Emotions','Voices & Takes','Quality','Research Agent','Findings','Data & Exports']){
     await view(name)
     if(name==='Findings')await page.getByText('Cowork package ↓').first().waitFor()
+    if(name==='Emotions'){
+     const flow=page.locator('svg.flow')
+     await flow.waitFor()
+     await page.waitForFunction(()=>{
+      const svg=document.querySelector('svg.flow')
+      return svg&&svg.viewBox.baseVal.width===Math.max(345,Math.min(615,Math.round(svg.getBoundingClientRect().width)))
+     })
+     assert(await flow.evaluate(svg=>{
+      const box=svg.getBBox(),view=svg.viewBox.baseVal
+      return box.x>=0&&box.x+box.width<=view.width&&box.y+box.height<=view.height-10&&
+       svg.parentElement.scrollWidth<=svg.parentElement.clientWidth
+     }),'flow must leave space below labels and keep both columns visible')
+     const source=flow.locator('../..').locator('.chartSource')
+     assert.match(await source.innerText(),/Tamil.*All listeners.*votes/)
+     assert(!await source.locator('code').isVisible())
+     await source.locator('summary').click()
+     assert.match(await source.locator('code').innerText(),/Snapshot [a-f0-9]{20}/)
+    }
     if(process.env.TEST_SCREEN&&name==='Emotions')await page.screenshot({path:process.env.TEST_SCREEN+width+'.png'})
     await fit()
    }
   }
   await view('Emotions')
-  for(const ext of ['SVG','PNG']){
-   const wait=page.waitForEvent('download');await click(ext+' ↓')
-   assert((await wait).suggestedFilename().endsWith('.'+ext.toLowerCase()))
+  for(const svg of await page.locator('svg.heat').all()){
+   const panel=svg.locator('../..')
+   const id=await panel.locator('.chartSource code').textContent()
+   for(const ext of ['SVG','PNG']){
+    const wait=page.waitForEvent('download');await panel.getByText(ext+' ↓').click()
+    const file=await wait
+    assert(file.suggestedFilename().endsWith('.'+ext.toLowerCase()))
+    const bytes=require('node:fs').readFileSync(await file.path())
+    if(ext==='SVG')assert(bytes.toString().includes(id))
+    else assert.equal(bytes.readUInt32BE(20),3*(await svg.evaluate(el=>el.viewBox.baseVal.height)+58))
+   }
   }
   await view('Findings')
   await click('Open draft in Create →')

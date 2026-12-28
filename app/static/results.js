@@ -111,29 +111,54 @@ function svgEl(tag,attrs={},text){
  if(text!==undefined)el.textContent=text
  return el
 }
-function chartPanel(heading,svg,rows,keys){
+// Keep label columns legible on phones by shortening only the ribbons.
+function fitFlow(svg,available){
+ const width=Math.min(615,Math.max(345,Math.round(available)))
+ const shift=615-width
+ svg.setAttribute('viewBox',`0 0 ${width} 382`)
+ svg.setAttribute('width',width)
+ svg.querySelector('.responses').setAttribute('transform',`translate(${-shift} 0)`)
+ const transform=`translate(114 0) scale(${(357-shift)/357} 1) translate(-114 0)`
+ for(const ribbon of svg.querySelectorAll('path'))ribbon.setAttribute('transform',transform)
+}
+function chartPanel(heading,svg,rows,keys,w){
  const wrap=card(),top=node('div','','chartTitle'),actions=node('div','','tools')
  const canvas=node('div','','chartBox'),tabular=node('div')
  canvas.append(svg);tabular.hidden=true
+ const selected=id=>$(id).selectedOptions[0].textContent
+ const context=[selected('#studyLanguage'),selected('#audience'),w.total.votes+' votes'].join(' · ')
+ const filters=[selected('#protocol'),selected('#cohort')].join(' · ')
+ const source=node('div','','chartSource'),details=node('details')
+ details.append(node('summary','Source details'),node('div',filters),node('code','Snapshot '+w.snapshot))
+ source.append(node('span',context),details)
  table(tabular,'Data',rows,keys)
  const toggle=button('Table',()=>{canvas.hidden=!canvas.hidden;tabular.hidden=!canvas.hidden;toggle.textContent=canvas.hidden?'Chart':'Table'},'link')
  const exportSvg=async ext=>{
-  const file=new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml'})
+  const copy=svg.cloneNode(true)
+  if(copy.classList.contains('flow'))fitFlow(copy,615)
+  const {width,height}=copy.viewBox.baseVal
+  copy.setAttribute('height',height+58)
+  copy.setAttribute('viewBox',`0 0 ${width} ${height+58}`)
+  copy.append(svgEl('line',{x1:8,x2:width-8,y1:height,y2:height,stroke:'#dddbe0'}),
+   svgEl('text',{x:8,y:height+21},context),
+   svgEl('text',{x:8,y:height+42,fill:'#625e73','font-size':11},'BhaavCheck · '+filters+' · Snapshot '+w.snapshot))
+  const file=new Blob([new XMLSerializer().serializeToString(copy)],{type:'image/svg+xml'})
   if(ext==='svg')return saveFile(heading+'.svg',file)
   const image=new Image(),url=URL.createObjectURL(file)
   try{
    image.src=url;await image.decode()
-   const c=node('canvas');c.width=svg.viewBox.baseVal.width*3;c.height=svg.viewBox.baseVal.height*3
+   const c=node('canvas');c.width=width*3;c.height=(height+58)*3
    const g=c.getContext('2d');g.fillStyle='#fffefa';g.fillRect(0,0,c.width,c.height);g.drawImage(image,0,0,c.width,c.height)
    c.toBlob(blob=>saveFile(heading+'.png',blob))
   }finally{URL.revokeObjectURL(url)}
  }
  actions.append(toggle,...['svg','png'].map(x=>button(x.toUpperCase()+' ↓',()=>exportSvg(x),'link')))
- top.append(node('h2',heading),actions);wrap.append(top,canvas,tabular)
+ top.append(node('h2',heading),actions);wrap.append(top,canvas,tabular,source)
  return wrap
 }
 function matrixChart(w,flow=false){
- const svg=svgEl('svg',{viewBox:'0 0 585 320',width:585,height:320,class:'graphic heat','font-family':'system-ui','font-size':13,fill:ink,role:'group','aria-label':flow?'Flow from target to response':'Judgments by target'})
+ const width=flow?615:585,height=flow?382:300
+ const svg=svgEl('svg',{viewBox:`0 0 ${width} ${height}`,width,height,class:'graphic heat','font-family':'system-ui','font-size':13,fill:ink,role:'group','aria-label':flow?'Flow from target to response':'Judgments by target'})
  const text=(x,y,t,fill=ink,anchor='middle')=>svg.append(svgEl('text',{x,y,fill,'text-anchor':anchor},t))
  const inspect=(group,r,k)=>{
   const desc=labelOf(r.group)+' heard as '+labelOf(k)+' · '+r.heard[k]+' of '+r.votes+' · '+rate(r.heard[k],r.votes)
@@ -143,25 +168,34 @@ function matrixChart(w,flow=false){
  }
  const to=chartNames.map(k=>w.matrix.reduce((n,r)=>n+r.heard[k],0))
  if(flow){
+  svg.classList.add('flow')
+  const responses=svgEl('g',{class:'responses'})
+  svg.append(responses)
   const step=220/(w.total.votes||1)
-  let start=35,end=35
-  const offsets=to.map(n=>{const v=end;end+=step*n+9;return v})
+  // Reserve the same 100 units of whitespace across five targets and six responses.
+  let start=40,end=40
+  const offsets=to.map(n=>{const v=end;end+=step*n+20;return v})
   chartNames.forEach((k,j)=>{
-   text(487,offsets[j]+step*to[j]/2+4,labelOf(k)+' '+to[j],ink,'start')
-   svg.append(svgEl('rect',{x:471,y:offsets[j],width:7,height:step*to[j],fill:ink}))
+   responses.append(svgEl('text',{x:487,y:offsets[j]+step*to[j]/2+4},labelOf(k)+' '+to[j]))
+   responses.append(svgEl('rect',{x:471,y:offsets[j],width:7,height:step*to[j],fill:ink}))
   })
   w.matrix.forEach(r=>{
    text(98,start+step*r.votes/2+4,labelOf(r.group)+' '+r.votes,ink,'end')
    svg.append(svgEl('rect',{x:107,y:start,width:7,height:step*r.votes,fill:ink}))
    chartNames.forEach((k,j)=>{
     const width=step*r.heard[k];if(!width)return
-    const a=start+width/2,b=offsets[j]+width/2
-    const curve=svgEl('path',{d:'M114 '+a+' C270 '+a+' 315 '+b+' 471 '+b,stroke:k===r.group?sea:k==='unsure'?stone:rust,'stroke-opacity':.52,'stroke-width':width,fill:'none',tabindex:0,role:'button'})
+    const a=start,b=offsets[j]
+    const d=`M114 ${a} C270 ${a} 315 ${b} 471 ${b} V${b+width} C315 ${b+width} 270 ${a+width} 114 ${a+width} Z`
+    const curve=svgEl('path',{d,fill:k===r.group?sea:k==='unsure'?stone:rust,'fill-opacity':.52,tabindex:0,role:'button'})
     inspect(curve,r,k);svg.append(curve);start+=width;offsets[j]+=width
    })
-   start+=12
+   start+=25
   })
-  text(100,17,'Requested');text(493,17,'Heard')
+  text(98,17,'Requested',ink,'end')
+  responses.append(svgEl('text',{x:487,y:17},'Heard'))
+  new ResizeObserver(([entry])=>{
+   if(entry.contentRect.width)fitFlow(svg,entry.contentRect.width)
+  }).observe(svg)
  }else{
   chartNames.forEach((k,j)=>text(128+82*j,22,labelOf(k)))
   w.matrix.forEach((r,i)=>{
@@ -176,8 +210,7 @@ function matrixChart(w,flow=false){
    })
   })
  }
- text(8,313,'BhaavCheck  ·  '+w.scope.language+' / '+w.scope.audience+'  ·  '+w.total.votes+' votes  ·  '+w.snapshot,'#69657a','start')
- const panel=chartPanel(flow?'Where judgments flow':'Requested ↓   Heard →',svg,w.matrix.map(r=>({target:r.group,votes:r.votes,...r.heard})),['target','votes',...chartNames])
+ const panel=chartPanel(flow?'Where judgments flow':'Requested ↓   Heard →',svg,w.matrix.map(r=>({target:r.group,votes:r.votes,...r.heard})),['target','votes',...chartNames],w)
  if(!flow)panel.append(button(rawNumbers?'Show percentages':'Show counts',()=>{rawNumbers=!rawNumbers;showReport(activeView)},'link'))
  panel.append(node('p','Teal = recognized · Orange = another emotion · Slate = uncertain. Select a mark to inspect evidence.','sub'))
  return panel

@@ -88,3 +88,10 @@
 #experiment [data-clip]:focus{outline:3px solid #157761;outline-offset:4px}
 #inspectEvidence .rline{display:flex;gap:12px;justify-content:space-between;width:100%}
 #inspectEvidence small,#inspectEvidence h2{overflow-wrap:anywhere}
+
+#report .chartSource{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 14px;border-top:1px solid #e2dfda;padding:12px 0 6px;font-size:14px}
+#report .chartSource summary{cursor:pointer;color:#146653;font-weight:600}
+#report .chartSource details[open]{flex-basis:100%;line-height:1.6}
+#report .chartSource code{overflow-wrap:anywhere;user-select:all}
+#report .chartSource details{padding:0;border:0}
+#report .graphic.flow{min-width:0}
