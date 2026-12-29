@@ -190,16 +190,16 @@ def test_storage(monkeypatch):
             response({"signedURL": signed}),
         ]
     )
-    monkeypatch.setattr(httpx, "request", mock)
-    monkeypatch.setattr(
-        httpx,
-        "get",
-        Mock(return_value=httpx.Response(200, content=b"audio", request=request)),
-    )
+    client = Mock(request=mock)
+    client.get.return_value = httpx.Response(200, content=b"audio", request=request)
+    monkeypatch.setattr(store, "storage_client", lambda: client)
     with pytest.raises(ValueError):
         store.put(cid, b"audio")
     store.put(cid, b"audio")
     assert store.get(cid) == b"audio"
+    client.get.assert_called_once_with(
+        "https://example.supabase.co/storage/v1" + signed
+    )
     assert mock.call_args.kwargs["json"]["expiresIn"] == 60
     assert all("/rest/v1" not in c.args[1] for c in mock.call_args_list)
 

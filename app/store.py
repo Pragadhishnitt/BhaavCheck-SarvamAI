@@ -4,6 +4,7 @@ import logging
 import os
 import sqlite3
 from contextlib import closing, contextmanager, nullcontext
+from functools import lru_cache
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -112,6 +113,17 @@ def write(sql, *args):
         return execute(db, sql, *args).rowcount
 
 
+@lru_cache(maxsize=1)
+def storage_client():
+    """Reuse storage connections. Authorization and signed URLs stay per request."""
+    return httpx.Client(
+        timeout=30,
+        limits=httpx.Limits(
+            max_connections=24, max_keepalive_connections=8, keepalive_expiry=45
+        ),
+    )
+
+
 def storage(method, path, **kw):
     url = urlparse(os.environ["SUPABASE_URL"])
     if url.scheme != "https" or not url.hostname.endswith(".supabase.co"):
@@ -122,11 +134,10 @@ def storage(method, path, **kw):
         headers["Authorization"] = "Bearer " + key
     if "content" in kw:
         headers.update({"Content-Type": "audio/wav", "x-upsert": "true"})
-    r = httpx.request(
+    r = storage_client().request(
         method,
         f"https://{url.hostname}/storage/v1/{path}",
         headers=headers,
-        timeout=30,
         **kw,
     )
     r.raise_for_status()
@@ -167,7 +178,7 @@ def get(clip_id):
     if not path.startswith(f"/object/sign/{BUCKET}/{name}?"):
         raise ValueError("Invalid signed path")
     host = urlparse(os.environ["SUPABASE_URL"]).hostname
-    r = httpx.get(f"https://{host}/storage/v1{path}", timeout=30)
+    r = storage_client().get(f"https://{host}/storage/v1{path}")
     r.raise_for_status()
     return r.content
 

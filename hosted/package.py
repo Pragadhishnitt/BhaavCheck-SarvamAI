@@ -1,11 +1,37 @@
 """Prepare a clean, standalone Studio project from an explicit source list."""
 
+import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def bundle_page(static, page):
+    """Combine classic deferred scripts and styles in the template's load order."""
+    path = static / f"{page}.html"
+    html = path.read_text(encoding="utf-8")
+    for ext, tag, separator in (
+        ("js", '<script defer src="/static/{}"></script>', "\n;\n"),
+        ("css", '<link rel="stylesheet" href="/static/{}" />', "\n"),
+    ):
+        pattern = re.compile(tag.format(r"([\w-]+\." + ext + ")"))
+        names = pattern.findall(html)
+        if not names:
+            raise ValueError(f"Missing {ext} entry points for {page}")
+        content = separator.join(
+            (static / name).read_text(encoding="utf-8") for name in names
+        ).encode()
+        digest = hashlib.sha256(content).hexdigest()[:16]
+        filename = f"{page}.{digest}.{ext}"
+        (static / filename).write_bytes(content)
+        # Keep the first tag in place. Other tags (including preload hints) stay intact.
+        tags = iter([tag.format(filename)])
+        html = pattern.sub(lambda _, tags=tags: next(tags, ""), html)
+    path.write_text(html, encoding="utf-8")
 
 
 def package(dest):
@@ -33,6 +59,8 @@ def package(dest):
                 raise ValueError("No symlinks allowed")
             (dest / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dest / name)
+    for page in ("studio", "explore"):
+        bundle_page(dest / "app/static", page)
     (dest / "main.py").write_text("from app.hosted import app\n")
     deps = (ROOT / "requirements.txt").read_text().splitlines()
     (dest / "requirements.txt").write_text(

@@ -10,6 +10,26 @@ from fastapi.testclient import TestClient
 import dashboard.app as dashboard
 
 
+def test_only_versioned_dashboard_assets_are_cacheable(monkeypatch):
+    client = TestClient(dashboard.app)
+    monkeypatch.setenv("DASHBOARD_MODE", "progress")
+    page = client.get("/")
+    assert "no-store" in page.headers["cache-control"]
+    assert "/api/results" in page.headers["link"]
+    for path, digest in dashboard.ASSETS.items():
+        url = f"{path}?v={digest}"
+        assert url in page.text
+        asset = client.get(url)
+        assert hashlib.sha256(asset.content).hexdigest()[:16] == digest
+        assert "immutable" in asset.headers["cache-control"]
+        assert "set-cookie" not in asset.headers
+        assert "no-store" in client.get(path + "?v=old").headers["cache-control"]
+    monkeypatch.setenv("DASHBOARD_MODE", "judge")
+    assert "link" not in client.get("/").headers
+    assert "no-store" in client.get("/static/index.html").headers["cache-control"]
+    assert client.get("/api/results").status_code == 401
+
+
 def test_public_and_private(monkeypatch):
     dashboard.cache.clear()
     client = TestClient(dashboard.app)

@@ -1,5 +1,6 @@
 """Hosted packaging and database grants. Never access project credentials."""
 
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -19,6 +20,18 @@ def test_standalone_studio_assets(tmp_path):
         assert assets
         for asset in assets:
             assert (static / asset).is_file(), f"{name} references missing {asset}"
+        source = Path("app/static", name).read_text(encoding="utf-8")
+        for suffix, separator in [(".js", b"\n;\n"), (".css", b"\n")]:
+            inputs = [
+                (static / file).read_bytes()
+                for file in re.findall(r'(?:src|href)="/static/([^"]+)"', source)
+                if file.endswith(suffix)
+            ]
+            expected = separator.join(inputs)
+            digest = hashlib.sha256(expected).hexdigest()[:16]
+            bundle = f"{Path(name).stem}.{digest}{suffix}"
+            assert [file for file in assets if file.endswith(suffix)] == [bundle]
+            assert (static / bundle).read_bytes() == expected
     assert not (static / "lab.js").exists()
     assert not (static / "index.html").exists()
     assert not (output / "app/main.py").exists()

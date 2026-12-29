@@ -228,7 +228,8 @@ async function refresh() {
   const timer = setTimeout(() => controller.abort(), 12000)
   try {
     const response = await fetch('/api/results', {
-      cache: 'no-store',
+      // Public responses already carry no-store. Allow reuse of this page's preload.
+      cache: code ? 'no-store' : 'default',
       signal: controller.signal,
       headers: code ? { Authorization: 'Bearer ' + code } : {},
     })

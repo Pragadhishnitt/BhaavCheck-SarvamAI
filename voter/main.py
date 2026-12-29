@@ -1,18 +1,20 @@
 """Standalone HTTPS listener service. Never mount the owner application here."""
 
+import hashlib
 import json
 import os
 import re
 import secrets
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 from time import time
-from typing import Literal
+from typing import Literal, get_args
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 if __package__:
@@ -22,6 +24,16 @@ else:
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 UI = Path(__file__).parent / "listener"
+ListenerAsset = Literal[
+    "vote.js",
+    "vote.css",
+    "icon.svg",
+    "languages.js",
+    "invitation.js",
+    "home.css",
+    "home.js",
+    "listener.svg",
+]
 COOKIE = "__Host-bhaav"
 STALE = "This step has changed. Refresh to resume."
 CLOSED = "This listening test is closed."
@@ -98,6 +110,20 @@ async def protect(request, call_next):
             "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         }
     )
+    version = (
+        asset_versions().get(request.url.path)
+        if request.url.path.startswith("/listen/")
+        else None
+    )
+    if (
+        version
+        and request.method == "GET"
+        and response.status_code == 200
+        and "set-cookie" not in response.headers
+        and request.query_params.get("v") == version
+    ):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=86400"
     return response
 
 
@@ -131,7 +157,7 @@ CODE_LANGUAGE = {code: lang for lang, code in PUBLIC_CODES.items()}
 
 @app.get("/")
 def home():
-    return FileResponse(UI / "home.html")
+    return HTMLResponse(template_html("home.html"))
 
 
 def round_key(release, study):
@@ -142,42 +168,46 @@ def round_key(release, study):
 def public_languages(cookies=None):
     # Recheck from the same manifest, approvals and eligible pool used at join.
     # Discovery creates no listener, playback ticket or assignment.
-    if not any(
-        os.getenv(lang.upper() + "_RELEASE") == "public" for lang in b.LANGUAGES
-    ):
+    languages = [
+        lang for lang in b.LANGUAGES if os.getenv(lang.upper() + "_RELEASE") == "public"
+    ]
+    if not languages:
         return []
-    # Share a single pool checkout across all picker entries.
-    with b.transaction() as run:
-        return open_rounds(run, cookies)
+    with b.transaction(pipeline=True) as run:
+        return open_rounds(run, languages, cookies)
 
 
-def open_rounds(run, cookies):
-    result = []
-    for lang, (name, native) in b.LANGUAGES.items():
-        if os.getenv(lang.upper() + "_RELEASE") != "public":
-            continue
-        study, missing = b.configuration(lang, reader=run)
+def open_rounds(run, languages, cookies):
+    # Queue all independent reads before fetching any result. No eligibility
+    # or completion decision is reused across requests.
+    releases = b.releases_for(run, languages)
+    pending = []
+    for lang in languages:
+        study, missing = b.configuration(lang, releases=releases)
         if missing or not study or study.scene:
             continue
-        try:
-            available(run, ("", "", study), rank=False)
-            if cookies:
-                cohort = round_key("public", study)
-                name_key = cookie_name(cohort)
-                sid = b.unpack(cookies.get(name_key), name_key, 86400)
-                if (
-                    sid
-                    and run(
-                        "select 1 from listeners where id=? and cohort=? and completed_at is not null",
-                        sid,
-                        cohort,
-                    ).fetchone()
-                ):
-                    continue
-        except HTTPException as exc:
-            if exc.status_code != 403:
-                raise
+        completed = None
+        if cookies:
+            cohort = round_key("public", study)
+            name_key = cookie_name(cohort)
+            sid = b.unpack(cookies.get(name_key), name_key, 86400)
+            if sid:
+                completed = run(
+                    "select 1 from listeners where id=? and cohort=? and completed_at is not null",
+                    sid,
+                    cohort,
+                )
+        pool = candidate_cursor(run, study, "", "", rank=False, counts_only=True)
+        pending.append((lang, study, pool, completed))
+
+    result = []
+    for lang, study, pool, completed in pending:
+        counts = pool.fetchone()
+        if completed is not None and completed.fetchone():
             continue
+        if not sufficient(study, counts["clips"], counts["emotions"]):
+            continue
+        name, native = b.LANGUAGES[lang]
         result.append(
             (
                 PUBLIC_CODES[lang],
@@ -191,9 +221,27 @@ def open_rounds(run, cookies):
     return result
 
 
+@lru_cache
+def asset_versions():
+    # Studio also imports ballot helpers without packaging the listener UI.
+    return {
+        "/listen/" + name: hashlib.sha256((UI / name).read_bytes()).hexdigest()[:16]
+        for name in get_args(ListenerAsset)
+    }
+
+
+@lru_cache
+def template_html(template: str) -> str:
+    """Version public files once, before inserting any request-specific content."""
+    html = (UI / template).read_text(encoding="utf-8")
+    for path, version in asset_versions().items():
+        html = html.replace(f'"{path}"', f'"{path}?v={version}"')
+    return html
+
+
 def listener_html(template: str, **fields: str) -> str:
     """Insert trusted application labels and markup into explicit template slots."""
-    html = (UI / template).read_text(encoding="utf-8")
+    html = template_html(template)
     return re.sub(r"\{\{(\w+)\}\}", lambda match: fields[match[1]], html)
 
 
@@ -264,18 +312,7 @@ def page(lang: str = ""):
 
 
 @app.get("/listen/{asset}")
-def asset(
-    asset: Literal[
-        "vote.js",
-        "vote.css",
-        "icon.svg",
-        "languages.js",
-        "invitation.js",
-        "home.css",
-        "home.js",
-        "listener.svg",
-    ],
-):
+def asset(asset: ListenerAsset):
     return FileResponse(UI / asset)
 
 
@@ -315,6 +352,12 @@ def context(request: Request, lang: str = "ta"):
 
 
 def candidates(run, study, sid, cohort, *, only=None, rank=True):
+    if only is not None and only not in study.clips:
+        return []
+    return candidate_cursor(run, study, sid, cohort, only=only, rank=rank).fetchall()
+
+
+def candidate_cursor(run, study, sid, cohort, *, rank, only=None, counts_only=False):
     # Only completed, cleared responses influence exposure. Pilot and public are separate.
     # A private dry run can use reviewed direct entries without asserting native
     # approval. Only the server creates the cohort after checking the pilot key.
@@ -322,12 +365,10 @@ def candidates(run, study, sid, cohort, *, only=None, rank=True):
         cohort.startswith("pilot-study-") and not study.scene and not study._managed
     )
     owner = b.owner_round(study)
-    if only is not None and only not in study.clips:
-        return []
     ids = [only] if only is not None else study.clips
     marks = ",".join("?" for _ in ids)
     # Checking access or availability does not require exposure counts or a shuffle.
-    rank = rank and only is None
+    rank = rank and only is None and not counts_only
     exposure = (
         """(select count(*) from votes v join listeners l on l.id=v.listener_id
          where v.clip_id=c.id and l.cohort=? and l.quality_status='cleared'
@@ -336,9 +377,13 @@ def candidates(run, study, sid, cohort, *, only=None, rank=True):
         else "0"
     )
     order = "order by n,random()" if rank else ""
+    fields = (
+        "count(*) as clips, count(distinct c.intended_emotion) as emotions"
+        if counts_only
+        else f"c.id,c.intended_emotion,e.sentence,c.duration,c.experiment_id,{exposure} as n"
+    )
     return run(
-        f"""select c.id,c.intended_emotion,e.sentence,c.duration,c.experiment_id,
-        {exposure} as n
+        f"""select {fields}
         from clips c join experiments e on e.id=c.experiment_id
         left join clip_reviews r on r.clip_id=c.id
         left join experiment_details d on d.experiment_id=e.id
@@ -373,7 +418,7 @@ def candidates(run, study, sid, cohort, *, only=None, rank=True):
         study.language,
         owner or private,
         sid,
-    ).fetchall()
+    )
 
 
 def history(run, sid):
@@ -420,11 +465,15 @@ def choose(run, sid, rows, *, diverse=False, avoid_takes=False, prior=None):
     return min(rows, key=rank)["id"]
 
 
+def sufficient(study, clips, emotions):
+    return clips >= study.size and (bool(study.scene) or emotions >= 2)
+
+
 def available(run, ctx, *, rank=True):
     sid, cohort, study = ctx
     choices = candidates(run, study, sid, cohort, rank=rank)
-    if len(choices) < study.size or (
-        not study.scene and len({c["intended_emotion"] for c in choices}) < 2
+    if not sufficient(
+        study, len(choices), len({c["intended_emotion"] for c in choices})
     ):
         raise HTTPException(403, CLOSED)
     return choices
@@ -777,7 +826,7 @@ def inline_or_ticket(request, ctx, state, identifier):
 
 @app.get("/review")
 def review_page():
-    return FileResponse(UI / "review.html")
+    return HTMLResponse(template_html("review.html"))
 
 
 @app.get("/listen-review.js")
@@ -825,7 +874,7 @@ def gateway(request: Request, body: dict):
 
 @app.get("/language-review")
 def listening_page():
-    return FileResponse(UI / "listening.html")
+    return HTMLResponse(template_html("listening.html"))
 
 
 @app.get("/language-review.js")

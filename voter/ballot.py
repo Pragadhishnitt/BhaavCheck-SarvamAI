@@ -211,7 +211,19 @@ def owner_round(study):
     return hmac.compare_digest(approved, round_digest(study))
 
 
-def configuration(lang="ta", *, reader=None):
+def releases_for(run, languages):
+    """Read the requested manifests and their publication controls together."""
+    marks = ",".join("?" for _ in languages)
+    rows = run(
+        f"""select r.language,r.manifest,p.round_digest,p.paused from study_releases r
+        left join study_publications p on p.language=r.language
+        where r.language in ({marks})""",
+        *languages,
+    ).fetchall()
+    return {row["language"]: row for row in rows}
+
+
+def configuration(lang="ta", *, releases=None):
     """Return private blockers only to the operator."""
     if lang not in LANGUAGES:
         return None, ["Unknown language"]
@@ -244,14 +256,11 @@ def configuration(lang="ta", *, reader=None):
             and not missing
             and os.getenv(f"{prefix}_RELEASE") in ("pilot", "public")
         ):
-            with nullcontext(reader) if reader is not None else transaction() as run:
-                row = run(
-                    """select r.manifest,p.round_digest,p.paused from study_releases r
-                    left join study_publications p on p.language=r.language
-                    where r.language=?""",
-                    lang,
-                ).fetchone()
-                manifest = row["manifest"] if row else ""
+            if releases is None:
+                with transaction() as run:
+                    releases = releases_for(run, [lang])
+            row = releases.get(lang)
+            manifest = row["manifest"] if row else ""
         study = Study.model_validate_json(manifest)
         if study.language != lang and (
             "language" in study.model_fields_set
@@ -314,9 +323,10 @@ def pool():
 
 
 @contextmanager
-def transaction():
+def transaction(*, pipeline=False):
     with pool().connection() as db:
-        yield lambda sql, *args: db.execute(sql.replace("?", "%s"), args)
+        with db.pipeline() if pipeline else nullcontext():
+            yield lambda sql, *args: db.execute(sql.replace("?", "%s"), args)
 
 
 def network_scope(request):

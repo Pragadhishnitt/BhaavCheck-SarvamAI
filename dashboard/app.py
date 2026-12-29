@@ -11,11 +11,20 @@ from pathlib import Path
 
 import psycopg
 from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 
 STATIC = Path(__file__).resolve().parent / "static"
+# Only these public files may outlive a deployment in a browser cache.
+ASSETS = {
+    "/static/" + name: hashlib.sha256((STATIC / name).read_bytes()).hexdigest()[:16]
+    for name in ("style.css", "results.js", "icon.svg")
+}
+INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
+for path, version in ASSETS.items():
+    INDEX = INDEX.replace(f'"{path}"', f'"{path}?v={version}"')
+
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/static", StaticFiles(directory=STATIC))
 LANGUAGES = dict(
@@ -48,12 +57,25 @@ async def private(request, call_next):
             "X-Content-Type-Options": "nosniff",
         }
     )
+    version = ASSETS.get(request.url.path)
+    if (
+        version
+        and request.method == "GET"
+        and response.status_code == 200
+        and "set-cookie" not in response.headers
+        and request.query_params.get("v") == version
+    ):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=86400"
     return response
 
 
 @app.get("/")
-def index():
-    return FileResponse(STATIC / "index.html")
+async def index():
+    response = HTMLResponse(INDEX)
+    if os.getenv("DASHBOARD_MODE") in ("progress", "public_results"):
+        response.headers["Link"] = "</api/results>; rel=preload; as=fetch; crossorigin"
+    return response
 
 
 def query(mode):
@@ -64,21 +86,24 @@ def query(mode):
         prepare_threshold=None,
         sslmode="require",
     ) as db:
-        db.execute("set transaction read only")
-        db.execute("set local statement_timeout='5s'")
-        # Fail closed if a credential can see raw study data or the other endpoint.
-        result = db.execute(
-            """select has_table_privilege(current_user,'public.votes','SELECT')
-            or has_table_privilege(current_user,'public.listeners','SELECT')
-            or has_function_privilege(current_user,%s,'EXECUTE') as excessive""",
-            (
+        # Send setup and the access check together, before reading any report.
+        with db.pipeline():
+            db.execute("set transaction read only")
+            db.execute("set local statement_timeout='5s'")
+            # Fail closed if a credential can see raw study data or the other endpoint.
+            privileges = db.execute(
+                """select has_table_privilege(current_user,'public.votes','SELECT')
+                or has_table_privilege(current_user,'public.listeners','SELECT')
+                or has_function_privilege(current_user,%s,'EXECUTE') as excessive""",
                 (
-                    "bc_reporting.judge()"
-                    if mode == "progress"
-                    else "bc_reporting.progress()"
+                    (
+                        "bc_reporting.judge()"
+                        if mode == "progress"
+                        else "bc_reporting.progress()"
+                    ),
                 ),
-            ),
-        ).fetchone()
+            )
+        result = privileges.fetchone()
         if result["excessive"]:
             raise PermissionError
         sql = (

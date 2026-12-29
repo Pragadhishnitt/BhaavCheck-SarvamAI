@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -28,7 +29,7 @@ if not (
     raise RuntimeError("Incomplete hosted Studio configuration")
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(GZipMiddleware, minimum_size=1500)
+app.add_middleware(GZipMiddleware, minimum_size=1500, compresslevel=4)
 app.add_middleware(
     SessionMiddleware,
     secret_key=secret,
@@ -91,4 +92,16 @@ async def protect(request: Request, call_next):
             "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
         }
     )
+    # Only content-addressed code from hosted/package.py is public. Samples,
+    # HTML, session responses and every API route must remain uncacheable.
+    if (
+        request.method == "GET"
+        and response.status_code == 200
+        and "set-cookie" not in response.headers
+        and re.fullmatch(
+            r"/static/(studio|explore)\.[a-f0-9]{16}\.(js|css)", request.url.path
+        )
+    ):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=86400"
     return response

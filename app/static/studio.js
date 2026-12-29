@@ -179,8 +179,12 @@ function counts() {
     scope.add(new Option(priorLabel, prev))
   scope.value = prev
 }
+let hosted = false
 async function load(recent = false) {
-  const [db, files] = await Promise.all([api('library', undefined, 'GET', recent), api('local')])
+  const [db, files] = await Promise.all([
+    api('library', undefined, 'GET', recent),
+    hosted ? [] : api('local'),
+  ])
   const previous = data
   data = db
   const imported = new Set(db.clips.map((c) => c.source))
@@ -208,6 +212,7 @@ async function load(recent = false) {
 }
 async function start(session) {
   csrf = session.csrf
+  hosted = Boolean(session.hosted)
   if (session.owner && session.explore && !window.guestCounterEnabled) {
     window.guestCounterEnabled = true
     guestUsage()
@@ -325,6 +330,15 @@ function openReview(c) {
 }
 let emotion = ''
 let currentBatches
+const libraryFilters = {
+  Long: isLong,
+  Flagged: (c) => issues(c).length > 0,
+  Pending: pending,
+  Reviewed: (c) => c.reviewed,
+  Inactive: (c) => !c.active,
+  Failed: (c) => c.status === 'failed',
+  Queued: (c) => c.status === 'queued',
+}
 function render(keepPlaying = false, reuseList = false) {
   const old = new Map()
   if (keepPlaying === true) {
@@ -335,7 +349,7 @@ function render(keepPlaying = false, reuseList = false) {
     panel = $('#experiment')
   panel.replaceChildren()
   if (!reuseList) {
-    const filter = archiveMode ? '' : $('#state').value,
+    const matchesState = archiveMode ? null : libraryFilters[$('#state').value],
       query = $('#search').value.trim().toLowerCase()
     const language = $('#recordingLanguage').value,
       mood = $('#emotion').value
@@ -344,20 +358,11 @@ function render(keepPlaying = false, reuseList = false) {
         Boolean(c.archived) === archiveMode &&
         (!language || c.language === language) &&
         (!mood || c.intended_emotion === mood) &&
+        (!matchesState || matchesState(c)) &&
         (!query ||
           (c.sentence + ' ' + c.voice + ' ' + c.intended_emotion + ' ' + (c.request_id || ''))
             .toLowerCase()
-            .includes(query)) &&
-        (!filter ||
-          {
-            Long: isLong(c),
-            Flagged: issues(c).length,
-            Pending: pending(c),
-            Reviewed: c.reviewed,
-            Inactive: !c.active,
-            Failed: c.status === 'failed',
-            Queued: c.status === 'queued',
-          }[filter]),
+            .includes(query)),
     )
     currentBatches = groups(results)
     if (!currentBatches.has(selected)) selected = currentBatches.keys().next().value

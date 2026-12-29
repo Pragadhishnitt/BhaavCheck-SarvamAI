@@ -25,19 +25,22 @@ def path():
     return Path(value).expanduser()
 
 
-def read():
+ARCHIVED_SQL = "select fingerprint from archived"
+
+
+def read(rows=None):
     if store.HOSTED:
-        return {
-            r["fingerprint"] for r in store.rows("select fingerprint from archived")
-        }
+        if rows is None:
+            rows = store.rows(ARCHIVED_SQL)
+        return {r["fingerprint"] for r in rows}
     file = path()
     if not file or not file.exists():
         return set()
     return set(json.loads(file.read_text(encoding="utf-8")))
 
 
-def annotate(clips):
-    entries = read()
+def annotate(clips, rows=None):
+    entries = read(rows)
     for c in clips:
         if (
             c["source"] == "audition"

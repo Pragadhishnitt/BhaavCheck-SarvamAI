@@ -1,5 +1,6 @@
 """All study rows, clocks and external services here are isolated fixtures."""
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -110,7 +111,7 @@ def study(monkeypatch, tmp_path, request):
                 db.executescript(schema.split("ALTER TABLE")[0] + "COMMIT;")
 
         @contextmanager
-        def temporary():
+        def temporary(*, pipeline=False):
             db = sqlite3.connect(path)
             db.row_factory = sqlite3.Row
             try:
@@ -1123,6 +1124,37 @@ def test_english_check_question_preserves_original_bank(study, monkeypatch):
     assert b.english_question("At home · how many?") == "At home · how many?"
     assert b.english_question("எத்தனை? · How many?") == "How many?"
     assert json.loads(os.environ["TA_STUDY"]) == config
+
+
+def test_only_versioned_listener_assets_are_cacheable():
+    client = browser()
+    for route in ("/", "/vote?lang=ta", "/review", "/language-review"):
+        page = client.get(route)
+        assert "no-store" in page.headers["cache-control"]
+        for path, digest in v.asset_versions().items():
+            if path in page.text:
+                url = f"{path}?v={digest}"
+                assert url in page.text
+                asset = client.get(url)
+                assert hashlib.sha256(asset.content).hexdigest()[:16] == digest
+                assert "immutable" in asset.headers["cache-control"]
+                assert "set-cookie" not in asset.headers
+                assert (
+                    "no-store" in client.get(path + "?v=old").headers["cache-control"]
+                )
+    assert "no-store" in client.get("/listen/missing.js?v=old").headers["cache-control"]
+
+
+def test_picker_reads_releases_once_and_requires_diverse_clips(study):
+    with b.transaction(pipeline=True) as run:
+        tracked = Mock(wraps=run)
+        assert len(v.open_rounds(tracked, ["ta", "en"], {})) == 1
+        statements = [call.args[0] for call in tracked.call_args_list]
+        assert sum("from study_releases" in sql for sql in statements) == 1
+        assert any("count(distinct c.intended_emotion)" in sql for sql in statements)
+    with b.transaction() as run:
+        run("update clips set intended_emotion='happy'")
+    assert v.public_languages() == []
 
 
 def test_shared_entry_only_lists_live_public_studies(study, monkeypatch):

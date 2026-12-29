@@ -64,6 +64,7 @@ def session(request: Request):
     return {
         "csrf": request.session.setdefault("csrf", secrets.token_urlsafe()),
         "owner": bool(request.session.get("owner")),
+        "hosted": store.HOSTED,
         "explore": getattr(request.app.state, "explore", False),
     }
 
@@ -155,10 +156,12 @@ def library_response(*, recent):
 
 def library():
     batch = store.snapshot(
-        clips=studio.LIBRARY_QUERY, drafts=preparation.drafts_sql(pending_only=True)
+        clips=studio.LIBRARY_QUERY,
+        drafts=preparation.drafts_sql(pending_only=True),
+        **({"archived": archive.ARCHIVED_SQL} if store.HOSTED else {}),
     )
     clips = studio.library_rows(batch["clips"])
-    archive.annotate(clips)
+    archive.annotate(clips, batch.get("archived"))
     return {
         "clips": clips,
         "pending_creation": preparation.studio_drafts(
