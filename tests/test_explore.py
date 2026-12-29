@@ -4,7 +4,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import explore, guest_research as g
+from app import explore
+from app import guest_research as g
 from app.evidence import digest
 
 
@@ -13,10 +14,17 @@ def row(lang, target, hits, misses, sessions, side=5):
     item[target] = hits
     item["unsure"] = misses
     return dict(
-        **item, admission=int(lang in explore.research.SELF_REPORT_LANGUAGES),
-        lang=lang, target=target, votes=hits+misses, sessions=sessions,
-        matched_sessions=min(hits, side), other_sessions=min(misses, side),
-        notes="private", listener_id="private", request_id="private",
+        **item,
+        admission=int(lang in explore.research.SELF_REPORT_LANGUAGES),
+        lang=lang,
+        target=target,
+        votes=hits + misses,
+        sessions=sessions,
+        matched_sessions=min(hits, side),
+        other_sessions=min(misses, side),
+        notes="private",
+        listener_id="private",
+        request_id="private",
     )
 
 
@@ -30,26 +38,33 @@ def example():
 
 def test_public_projection():
     first = row("pa", "fear", 0, 1, 1)
-    items = example() + [first, first | {"target":None}]
+    items = example() + [first, first | {"target": None}]
     report = explore.project_counts(items)
     assert "private" not in str(report)
     assert len(report["progress"]["rows"]) == 11
-    pa = next(r for r in report["results"]["rows"] if r["lang"]=="pa")
+    pa = next(r for r in report["results"]["rows"] if r["lang"] == "pa")
     assert pa["recognized"] == 0 and pa["breakdown"]["unsure"] == 1
     assert set(pa["breakdown"]) == set(explore.research.LABELS)
     assert not pa["research_ready"]
     assert all(r["lang"] != "kn" for r in report["results"]["rows"])
-    assert not explore.project_counts([first | {"admission":0}])["results"]["rows"]
-    for bad in [dict(votes=2),dict(sessions=2),dict(target="private"),dict(unsure=True)]:
+    assert not explore.project_counts([first | {"admission": 0}])["results"]["rows"]
+    for bad in [
+        dict(votes=2),
+        dict(sessions=2),
+        dict(target="private"),
+        dict(unsure=True),
+    ]:
         with pytest.raises(ValueError):
             explore.project_counts([first | bad])
     with pytest.raises(ValueError):
-        explore.project_counts([first,first])
+        explore.project_counts([first, first])
 
 
 def test_aggregate_query_only_selects_counts():
     for method in [False, True]:
-        sql, args = explore.research.eligible_query(self_reported=method, emotion_counts=True)
+        sql, args = explore.research.eligible_query(
+            self_reported=method, emotion_counts=True
+        )
         projection = sql.split("from votes")[0]
         assert "v.*" not in projection and "request_id" not in projection
         assert "count(distinct v.listener_id)" in projection
@@ -101,7 +116,11 @@ def test_public_research(monkeypatch):
 
 
 def test_guest_comparison_and_cowork(monkeypatch):
-    import base64, io, json, zipfile
+    import base64
+    import io
+    import json
+    import zipfile
+
     from app.research_agent import routes
 
     app = FastAPI()

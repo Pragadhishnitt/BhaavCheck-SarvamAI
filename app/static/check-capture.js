@@ -11,7 +11,7 @@ class CheckCapture extends AudioWorkletProcessor {
   finish() {
     if (!this.frames) return
     const samples = this.frames.subarray(0, this.used)
-    this.port.postMessage({samples}, [samples.buffer])
+    this.port.postMessage({ samples }, [samples.buffer])
     this.frames = null
   }
   process(inputs) {
@@ -23,7 +23,7 @@ class CheckCapture extends AudioWorkletProcessor {
     this.used += count
     for (let i = 0; i < count; i++) this.peak = Math.max(this.peak, Math.abs(block[i]))
     if (this.used >= this.nextMeter) {
-      this.port.postMessage({seconds: this.used / sampleRate, peak: this.peak})
+      this.port.postMessage({ seconds: this.used / sampleRate, peak: this.peak })
       this.nextMeter = this.used + sampleRate / 15
       this.peak = 0
     }

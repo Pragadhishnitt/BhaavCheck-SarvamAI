@@ -1,10 +1,10 @@
 import asyncio
-import logging
-from contextlib import asynccontextmanager
 import json
+import logging
 import os
 import random
 import secrets
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException
@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app import admin, lab, studio, store
+from app import admin, lab, store, studio
 
 if os.getenv("VERCEL") == "1":
     raise RuntimeError("The local owner studio cannot run on Vercel.")

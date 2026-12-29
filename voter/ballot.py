@@ -2,28 +2,36 @@
 
 import hashlib
 import hmac
-import secrets
-import logging
-import re
-import unicodedata
-from urllib.parse import urlparse
 import io
+import logging
 import os
+import re
+import secrets
 import sys
+import unicodedata
 import wave
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from functools import lru_cache
 from ipaddress import ip_address, ip_network
-from time import time, perf_counter
+from time import perf_counter, time
+from typing import Annotated, Literal
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import HTTPException
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, Field, PrivateAttr, StrictBool, StringConstraints, model_serializer, model_validator
-from typing import Annotated, Literal
+from pydantic import (
+    BaseModel,
+    Field,
+    PrivateAttr,
+    StrictBool,
+    StringConstraints,
+    model_serializer,
+    model_validator,
+)
 
 # Vercel's development runner enables INFO logs including HTTP query strings.
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -133,8 +141,12 @@ class Study(BaseModel, extra="forbid"):
     @model_validator(mode="after")
     def distinct_material(self):
         if self.self_reported:
-            if (self.language not in SELF_REPORT_LANGUAGES or self.human_reviewed
-                    or self.scene or self.checks):
+            if (
+                self.language not in SELF_REPORT_LANGUAGES
+                or self.human_reviewed
+                or self.scene
+                or self.checks
+            ):
                 raise ValueError("Invalid self-reported round.")
         elif len(self.checks) < 4:
             raise ValueError("A checked study needs at least four listening prompts.")
@@ -232,11 +244,12 @@ def configuration(lang="ta", *, reader=None):
             and not missing
             and os.getenv(f"{prefix}_RELEASE") in ("pilot", "public")
         ):
-            with (nullcontext(reader) if reader is not None else transaction()) as run:
+            with nullcontext(reader) if reader is not None else transaction() as run:
                 row = run(
                     """select r.manifest,p.round_digest,p.paused from study_releases r
                     left join study_publications p on p.language=r.language
-                    where r.language=?""", lang
+                    where r.language=?""",
+                    lang,
                 ).fetchone()
                 manifest = row["manifest"] if row else ""
         study = Study.model_validate_json(manifest)
@@ -256,12 +269,17 @@ def configuration(lang="ta", *, reader=None):
             raise ValueError("Missing publication controls.")
         # A missing or unreviewed bank never switches a round to self-report.
         # Even a phone sign-off cannot override its exact publication pin.
-        if study.self_reported and (not row or (
-            os.getenv(f"{prefix}_RELEASE") == "public" and
-            not (managed and study._managed and owner_round(study))
-        )):
+        if study.self_reported and (
+            not row
+            or (
+                os.getenv(f"{prefix}_RELEASE") == "public"
+                and not (managed and study._managed and owner_round(study))
+            )
+        ):
             raise ValueError("Unregistered self-reported study.")
-        if len(study.clips) < study.size or not (study.human_reviewed or study.self_reported):
+        if len(study.clips) < study.size or not (
+            study.human_reviewed or study.self_reported
+        ):
             missing.append("enough study clips and reviewed human checks")
     except ValueError:
         missing.append(f"valid {prefix}_STUDY")
@@ -310,7 +328,7 @@ def network_scope(request):
         ip = ip_address(addr)
         network = str(ip_network((ip, 64 if ip.version == 6 else 32), strict=False))
     except ValueError:
-        raise HTTPException(503, "Network verification unavailable.")
+        raise HTTPException(503, "Network verification unavailable.") from None
     return network
 
 
@@ -351,12 +369,18 @@ def limit(request, sid, action, lang=None):
                 raise HTTPException(
                     429, "Please wait five minutes before joining again."
                 )
-        keys = [fingerprint(f"{action}/{scope}/{int(now // 300)}") for scope in (network, sid)]
-        limits = dict(zip(keys, (shared, cap)))
+        keys = [
+            fingerprint(f"{action}/{scope}/{int(now // 300)}")
+            for scope in (network, sid)
+        ]
+        limits = dict(zip(keys, (shared, cap), strict=True))
         counts = run(
             """insert into ballot_limits values(?,?,1),(?,?,1) on conflict(bucket)
             do update set hits=ballot_limits.hits+1 returning bucket,hits""",
-            keys[0], now + 300, keys[1], now + 300,
+            keys[0],
+            now + 300,
+            keys[1],
+            now + 300,
         ).fetchall()
         if any(row["hits"] > limits[row["bucket"]] for row in counts):
             raise HTTPException(429, "Please take a break and retry in five minutes.")
@@ -371,7 +395,7 @@ def verify(token):
         )
         data = response.raise_for_status().json()
     except (httpx.HTTPError, ValueError):
-        raise HTTPException(503, "Verification unavailable. Please retry.")
+        raise HTTPException(503, "Verification unavailable. Please retry.") from None
     if (
         data.get("success") is not True
         or data.get("hostname") != os.environ["VOTER_HOST"]
@@ -401,7 +425,9 @@ def storage_client():
     return httpx.Client(
         # Fail a stalled read promptly. Inline delivery can still use its ticket.
         timeout=httpx.Timeout(4, connect=3, pool=2),
-        limits=httpx.Limits(max_connections=24, max_keepalive_connections=8, keepalive_expiry=45),
+        limits=httpx.Limits(
+            max_connections=24, max_keepalive_connections=8, keepalive_expiry=45
+        ),
     )
 
 
@@ -422,15 +448,25 @@ def recording(identifier):
     if not re.fullmatch(r"[0-9a-f]{32}", identifier):
         raise ValueError
     with measure("bucket"):
-        info = client.get(f"{path}/bucket/{bucket}", headers=headers).raise_for_status().json()
+        info = (
+            client.get(f"{path}/bucket/{bucket}", headers=headers)
+            .raise_for_status()
+            .json()
+        )
         if info.get("public") is not False:
             raise ValueError
     # The authenticated object endpoint keeps credentials on the server and
     # eliminates a signing request. Never follow a redirect with these headers.
     with measure("download"):
-        raw = client.get(
-            f"{path}/object/{bucket}/{identifier}.wav", headers=headers, follow_redirects=False
-        ).raise_for_status().content
+        raw = (
+            client.get(
+                f"{path}/object/{bucket}/{identifier}.wav",
+                headers=headers,
+                follow_redirects=False,
+            )
+            .raise_for_status()
+            .content
+        )
     with measure("pcm"):
         return repack(raw)
 
@@ -462,14 +498,23 @@ def transport_audio(wav, prefer_flac):
                 if src.getsampwidth() == 2 and src.getnchannels() in (1, 2):
                     out = io.BytesIO()
                     with sf.SoundFile(
-                        out, "w", samplerate=src.getframerate(), channels=src.getnchannels(),
-                        format="FLAC", subtype="PCM_16", compression_level=0.25,
+                        out,
+                        "w",
+                        samplerate=src.getframerate(),
+                        channels=src.getnchannels(),
+                        format="FLAC",
+                        subtype="PCM_16",
+                        compression_level=0.25,
                     ) as dest:
-                        dest.buffer_write(src.readframes(src.getnframes()), dtype="int16")
+                        dest.buffer_write(
+                            src.readframes(src.getnframes()), dtype="int16"
+                        )
                     encoded = out.getvalue()
                     if encoded.startswith(b"fLaC") and len(encoded) < len(wav):
                         return encoded, "audio/flac"
         except (ImportError, OSError, RuntimeError, ValueError, wave.Error, EOFError):
             # The original validated WAV remains usable without the native encoder.
-            logging.getLogger(__name__).warning("Lossless encoding unavailable; using WAV")
+            logging.getLogger(__name__).warning(
+                "Lossless encoding unavailable; using WAV"
+            )
     return wav, "audio/wav"

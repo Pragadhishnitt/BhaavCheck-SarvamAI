@@ -8,8 +8,9 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app import explore, store, studio
-from app.research_agent import harness as h, routes
 from app.evidence import digest
+from app.research_agent import harness as h
+from app.research_agent import routes
 
 router = APIRouter(prefix="/api/explore")
 
@@ -72,11 +73,7 @@ def evidence(question, data):
         raise HTTPException(
             409, "Published counts changed. Refresh and check the evidence again."
         )
-    group = [
-        r
-        for r in rows
-        if r["lang"] == question.language and r["research_ready"]
-    ]
+    group = [r for r in rows if r["lang"] == question.language and r["research_ready"]]
     focus = next((r for r in group if r["target"] == question.target), None)
     if not focus:
         raise HTTPException(409, "This group has too little support for research.")
@@ -114,7 +111,7 @@ def evidence(question, data):
     }
     if len(group) > 1:
         safe["get_confusion_matrix"] = [
-            measurement(r, f"E2.{i+1}") for i, r in enumerate(group)
+            measurement(r, f"E2.{i + 1}") for i, r in enumerate(group)
         ]
     if question.compare:
         other = next((r for r in group if r["target"] == question.compare), None)
@@ -145,7 +142,7 @@ def exports(q, data, finding):
     if finding["compare"]:
         other = next(r for r in matrix if r["target"] == finding["compare"])
         cautions.append(
-            f'Comparison group — {other["target"]}, {other["correct"]} matches in {other["votes"]} votes from {other["sessions"]} sessions.'
+            f"Comparison group — {other['target']}, {other['correct']} matches in {other['votes']} votes from {other['sessions']} sessions."
         )
     portable = dict(
         version=2,

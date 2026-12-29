@@ -6,10 +6,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app import admin, lab, store, studio
-from app.main import app
+from app import lab, store, studio
 
 API = "/api/admin/"
 DATA = dict(
@@ -19,33 +17,23 @@ DATA = dict(
 )
 
 
-@pytest.fixture
-def client(monkeypatch, tmp_path):
-    monkeypatch.setattr(store, "HOME", tmp_path / "store")
-    monkeypatch.setattr(store, "REMOTE", False)
-    monkeypatch.setattr(lab, "DATA", tmp_path / "data")
-    monkeypatch.setattr(lab, "MODEL", "test-model-alias")
-    monkeypatch.setattr(
-        lab, "SarvamAI", Mock(side_effect=AssertionError("offline only"))
-    )
-    monkeypatch.setenv("MOCK_SARVAM", "false")
-    monkeypatch.setenv("SARVAM_API_KEY", "dummy-api-key")
-    monkeypatch.setenv("ADMIN_PASSWORD", "test-password")
-    monkeypatch.setenv("SESSION_SECRET", "temporary")
-    monkeypatch.setenv("STUDIO_LIVE_TTS", "false")
-    monkeypatch.setenv("STUDIO_LIVE_STT", "false")
-    admin.attempts.clear()
-    with TestClient(app) as c:
-        yield c
+def test_local_upgrade_repairs_missing_voting_schema(client):
+    # The release tables can exist even if a previous voting migration is missing.
+    with store.connection() as db:
+        db.executescript("drop table votes; drop table listeners;")
+    with store.connection() as db:
+        assert db.execute("select count(*) from listeners").fetchone()[0] == 0
+        assert db.execute("select count(*) from votes").fetchone()[0] == 0
+        assert db.execute("pragma foreign_keys").fetchone()[0] == 1
 
 
-@pytest.fixture
-def owner(client):
-    client.headers["X-CSRF-Token"] = client.get(API + "session").json()["csrf"]
-    client.headers["X-CSRF-Token"] = client.post(
-        API + "login", json={"password": "test-password"}
-    ).json()["csrf"]
-    return client
+def test_studio_reports_enabled_preparation_tools(owner, monkeypatch):
+    for tool in ("CHAT", "MAYURA", "PRISM"):
+        monkeypatch.setenv(f"STUDIO_LIVE_{tool}", "false")
+    assert owner.get(API + "library").json()["preparation_tools"] == []
+    monkeypatch.setenv("STUDIO_LIVE_PRISM", "true")
+    assert owner.get(API + "library").json()["preparation_tools"] == ["PRISM"]
+    assert owner.get(API + "preparation").json()["enabled"] == ["PRISM"]
 
 
 def test_authentication(client):
@@ -313,8 +301,6 @@ def test_private_report_and_quality(owner, batch):
 
 
 def test_language_desk(owner, monkeypatch):
-    from app import preparation
-
     monkeypatch.setenv("STUDIO_LIVE_MAYURA", "true")
     monkeypatch.setenv("STUDIO_LIVE_TTS", "true")
     monkeypatch.setenv("STUDIO_LIVE_PRISM", "true")
@@ -342,6 +328,7 @@ def test_language_desk(owner, monkeypatch):
             "ਪੰਜਾਬੀ",
             "ગુજરાતી",
         ],
+        strict=True,
     ):
         assert lab.prompt(word, "happy", lang + "-IN")[0]
     original = "சாவி"
@@ -431,9 +418,40 @@ def test_language_desk(owner, monkeypatch):
     ) == [{"request_id": None}]
 
 
+def test_scene_is_atomic_and_preserves_script_order(owner, monkeypatch):
+    monkeypatch.setenv("STUDIO_LIVE_TTS", "true")
+    line = dict(speaker="A", text=DATA["sentence"], emotion="sad", voice=DATA["voice"])
+    second = dict(line, speaker="B", emotion="happy")
+    plan = dict(
+        script="\n".join([line["text"], second["text"]]),
+        title="Two lines",
+        language="ta-IN",
+        takes=2,
+        confirm_calls=4,
+        lines=[line, second],
+    )
+    route = API + "scenes"
+    invalid = [line, dict(second, voice="missing")]
+    assert owner.post(route, json=plan | {"lines": invalid}).status_code == 422
+    for table in ("scenes", "experiments", "experiment_details", "clips"):
+        assert not store.rows(f"select * from {table}")
+
+    clips = owner.post(route, json=plan).json()["clips"]
+    assert [(c["speaker"], c["take_no"]) for c in clips] == [
+        ("A", 1),
+        ("A", 2),
+        ("B", 1),
+        ("B", 2),
+    ]
+    assert all(c["status"] == "queued" for c in clips)
+    lab.SarvamAI.assert_not_called()
+
+
 def test_scenes(owner, monkeypatch, batch):
-    from app import scenes, research
-    import io, wave
+    import io
+    import wave
+
+    from app import research, scenes
 
     lines = [
         dict(speaker="A", text=DATA["sentence"], emotion="sad", voice=DATA["voice"])
@@ -575,24 +593,35 @@ def test_pilot_invitation_is_owner_only_and_not_prefetched(owner, monkeypatch):
         language="ta",
         clips=[f"{i:032x}" for i in range(15)],
         checks=[
-            dict(question="How many?", kind="number", answer=str(i), recording=f"{i:032x}")
+            dict(
+                question="How many?",
+                kind="number",
+                answer=str(i),
+                recording=f"{i:032x}",
+            )
             for i in range(20, 24)
         ],
         per_listener=15,
         human_reviewed=True,
     )
     assert owner.post(route).status_code == 404
-    store.write("insert into study_releases values(?,?,?)", "ta", json.dumps(manifest), "today")
+    store.write(
+        "insert into study_releases values(?,?,?)", "ta", json.dumps(manifest), "today"
+    )
     overview = owner.get(API + "preparation")
     assert "ta" in overview.json()["pilots"] and key not in overview.text
     assert owner.post(route, headers={"X-CSRF-Token": "wrong"}).status_code == 403
     assert owner.post(API + "pilot/hi").status_code == 404
     assert owner.get(route).status_code == 405
     response = owner.post(route)
-    assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    assert (
+        response.status_code == 200 and "no-store" in response.headers["cache-control"]
+    )
     data = response.json()
     assert set(data) == {"size", "link", "matrix"} and data["size"] == 15
-    assert data["link"] == "https://bhaavcheck-voting.vercel.app/vote?lang=ta#pilot=" + key
+    assert (
+        data["link"] == "https://bhaavcheck-voting.vercel.app/vote?lang=ta#pilot=" + key
+    )
     matrix = data["matrix"]
     assert len(matrix) >= 29 and all(len(row) == len(matrix) for row in matrix)
     assert all(not any(row) for row in matrix[:4] + matrix[-4:])
@@ -790,9 +819,7 @@ def test_pending_creation_follows_current_approved_revision(
     assert all(not c["native_reviewed"] for c in studio.library())
     assert owner.post(route, json=payload).status_code == 422
     assert len(pending()) == 1
-    assert owner.put(
-        API + "drafts/d", json=dict(value="चाबी है", revision=2)
-    ).is_success
+    assert owner.put(API + "drafts/d", json=dict(value="चाबी है", revision=2)).is_success
     assert not pending()
     assert len(studio.library()) == payload["confirm_calls"]
     lab.SarvamAI.assert_not_called()
@@ -848,20 +875,38 @@ def test_publication_controls_require_owner_and_current_version(owner, monkeypat
     route = API + "publication/ta"
     pause = {"paused": True, "version": 1}
     pool = ballot.Study(
-        language="ta", clips=[f"{i:032x}" for i in range(12)], human_reviewed=True,
-        checks=[dict(question="How many?", kind="number", answer=str(i),
-                     recording=f"{i:032x}") for i in range(20, 24)],
+        language="ta",
+        clips=[f"{i:032x}" for i in range(12)],
+        human_reviewed=True,
+        checks=[
+            dict(
+                question="How many?",
+                kind="number",
+                answer=str(i),
+                recording=f"{i:032x}",
+            )
+            for i in range(20, 24)
+        ],
     )
-    store.write("insert into study_releases values(?,?,?)", "ta", pool.model_dump_json(), "now")
+    store.write(
+        "insert into study_releases values(?,?,?)", "ta", pool.model_dump_json(), "now"
+    )
     assert owner.put(route, json=pause).status_code == 404
-    store.write("insert into study_publications values('ta',?,false,1,'now')",
-                ballot.round_digest(pool))
+    store.write(
+        "insert into study_publications values('ta',?,false,1,'now')",
+        ballot.round_digest(pool),
+    )
     summary = owner.get(API + "publications")
     assert "answer" not in summary.text and "round_digest" not in summary.text
     info = summary.json()["releases"][0]
-    assert info["public_url"] == "https://bhaavcheck-voting.vercel.app/vote?lang=" + PUBLIC_CODES["ta"]
+    assert (
+        info["public_url"]
+        == "https://bhaavcheck-voting.vercel.app/vote?lang=" + PUBLIC_CODES["ta"]
+    )
     assert info["paused"] is False and info["version"] == 1
-    assert owner.put(route, json=pause, headers={"X-CSRF-Token": "bad"}).status_code == 403
+    assert (
+        owner.put(route, json=pause, headers={"X-CSRF-Token": "bad"}).status_code == 403
+    )
     assert owner.put(route, json={**pause, "paused": "false"}).status_code == 422
     assert owner.put(route, json=pause).json() == {"paused": True, "version": 2}
     assert owner.put(route, json=pause).status_code == 409
@@ -869,39 +914,61 @@ def test_publication_controls_require_owner_and_current_version(owner, monkeypat
     assert owner.put(route, json=resume).status_code == 409  # not enough eligible clips
     with store.connection() as db:
         for i, cid in enumerate(pool.clips):
-            db.execute("insert into experiments values(?,?,?,?,?,?,?,?,?)",
-                       (cid, "now", "test", "ta-IN", "voice", "[]", 1, False, "studio"))
-            db.execute("""insert into clips(id,experiment_id,intended_emotion,take_no,tagged_text,
+            db.execute(
+                "insert into experiments values(?,?,?,?,?,?,?,?,?)",
+                (cid, "now", "test", "ta-IN", "voice", "[]", 1, False, "studio"),
+            )
+            db.execute(
+                """insert into clips(id,experiment_id,intended_emotion,take_no,tagged_text,
                 char_count,model,sdk_version,status,active,duration,audio_path)
                 values(?,?,?,1,'test',1,'test','0','ready',true,2,?)""",
-                       (cid, cid, "happy" if i % 2 else "sad", cid + ".wav"))
-            db.execute("insert into clip_reviews values(?, '[]', '', true, 'now')", (cid,))
+                (cid, cid, "happy" if i % 2 else "sad", cid + ".wav"),
+            )
+            db.execute(
+                "insert into clip_reviews values(?, '[]', '', true, 'now')", (cid,)
+            )
     assert owner.put(route, json=resume).json() == {"paused": False, "version": 3}
-    assert store.rows("select manifest from study_releases")[0]["manifest"] == pool.model_dump_json()
+    assert (
+        store.rows("select manifest from study_releases")[0]["manifest"]
+        == pool.model_dump_json()
+    )
     assert owner.post(API + "logout").is_success
     assert owner.put(route, json=pause).status_code == 401
 
 
 def test_private_audition_scope(owner, monkeypatch):
     monkeypatch.setenv("STUDIO_LIVE_TTS", "true")
-    exp = studio.Experiment(**{**DATA, "voice": "other_voice", "emotions": ["neutral"]},
-                            live=True, takes=1, confirm_calls=1)
+    exp = studio.Experiment(
+        **{**DATA, "voice": "other_voice", "emotions": ["neutral"]},
+        live=True,
+        takes=1,
+        confirm_calls=1,
+    )
     pairs = {(exp.language, exp.voice)}
-    assert owner.post(API+"experiments", json=exp.model_dump()).status_code == 422
+    assert owner.post(API + "experiments", json=exp.model_dump()).status_code == 422
     with pytest.raises(studio.HTTPException):
         studio.create(exp, source="audition")
     eid = studio.create(exp, source="audition", audition_voices=pairs)
-    clip, = studio.library(eid)
+    (clip,) = studio.library(eid)
     assert clip["source"] == "audition"
     cid = clip["id"]
-    assert owner.post(API+f"clips/{cid}/generate?paid=true").status_code == 403
+    assert owner.post(API + f"clips/{cid}/generate?paid=true").status_code == 403
     with pytest.raises(studio.HTTPException):
         studio.generate(cid, True, audition_voices={("other", exp.voice)})
     monkeypatch.setattr(lab, "SarvamAI", Mock())
-    monkeypatch.setattr(lab, "convert", Mock(return_value=SimpleNamespace(
-        warnings=[], request_id="test", audios=[base64.b64encode(lab.placeholder(1))])))
+    monkeypatch.setattr(
+        lab,
+        "convert",
+        Mock(
+            return_value=SimpleNamespace(
+                warnings=[],
+                request_id="test",
+                audios=[base64.b64encode(lab.placeholder(1))],
+            )
+        ),
+    )
     assert not studio.generate(cid, True, audition_voices=pairs)["error"]
-    assert owner.get(API+f"clips/{cid}/audio").is_success
+    assert owner.get(API + f"clips/{cid}/audio").is_success
     with pytest.raises(studio.HTTPException):
         studio.generate(cid, True, audition_voices=pairs)
     assert lab.convert.call_count == 1

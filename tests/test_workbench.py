@@ -1,11 +1,19 @@
-import base64, io, json, time, wave, zipfile
+import base64
+import io
+import json
+import time
+import wave
+import zipfile
 from types import SimpleNamespace as Obj
+
 import pytest
 from test_evidence import sample
-from test_studio import owner, client, API
-from app import research, dictate
-from app.research_agent import harness as h, routes
 
+from app import dictate, research
+from app.research_agent import harness as h
+from app.research_agent import routes
+
+API = "/api/admin/"
 P = API + "research-agent/"
 
 
@@ -16,7 +24,7 @@ def question(w, **kwargs):
         target="sad",
         heard="neutral",
         tool="get_emotion_breakdown",
-        **kwargs
+        **kwargs,
     )
 
 
@@ -25,7 +33,7 @@ def test_agent_safety(monkeypatch):
     q = question(w, mode="agent")
     a = h.analyze(w, q)
     assert not a["barriers"]
-    messages, initial = h.messages_for(q, a, False)
+    messages, _ = h.messages_for(q, a, False)
     assert "private" not in json.dumps([messages, a["safe"]])
 
     def reply(refs):
@@ -50,8 +58,8 @@ def test_agent_safety(monkeypatch):
     ):
         happy = len(responses) == 2 and not responses[-1].tool_calls
 
-        def invoke(*args):
-            return Obj(choices=[Obj(message=responses.pop(0))])
+        def invoke(*args, queue=responses):
+            return Obj(choices=[Obj(message=queue.pop(0))])
 
         monkeypatch.setattr(h, "invoke", invoke)
         job = dict(events=[], cancel=False, calls=0)
@@ -162,6 +170,7 @@ def test_eleven_languages_and_protocols(owner):
 
 def test_wording_dictate(owner, monkeypatch):
     from unittest.mock import Mock
+
     from app import lab
 
     buf = io.BytesIO()
@@ -221,7 +230,8 @@ def test_translate_sources_and_independent_confirmation(owner, monkeypatch):
 
     def save(code, text, count):
         return owner.post(
-            API + "sources", json=dict(language=code, original=text, confirm_calls=count)
+            API + "sources",
+            json=dict(language=code, original=text, confirm_calls=count),
         )
 
     assert save("xx-IN", "test", 1).status_code == 422

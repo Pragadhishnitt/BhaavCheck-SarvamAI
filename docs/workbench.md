@@ -95,4 +95,4 @@ python tests/run_workbench.py
 node tests/dashboard.cjs
 ```
 
-The browser runner uses temporary SQLite, an isolated loopback server and a test microphone. Provider responses in automated tests are isolated from the working application. Run the other browser checks in `tests/*.cjs` individually. Use the Python runner for `workbench.cjs`.
+The browser runner uses temporary SQLite, an isolated loopback server and a test microphone. Provider responses in automated tests are isolated from the working application. Run [all browser checks](development.md#run-the-checks) with `python tests/run_browser.py`. The runner starts the workbench server automatically.

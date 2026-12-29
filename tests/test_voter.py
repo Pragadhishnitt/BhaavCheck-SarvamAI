@@ -12,8 +12,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from voter import main as v
 from voter import ballot as b
+from voter import main as v
 
 HOST = "https://testserver"
 ROUNDS = [f"{i:032x}" for i in range(12)]
@@ -348,7 +348,9 @@ def test_session(study, attempts):
         assert c.get(data["audio"]).is_success
         with ThreadPoolExecutor(2) as workers:
             results = list(
-                workers.map(lambda _: c.post("/api/vote", json=body), range(2))
+                workers.map(
+                    lambda payload: c.post("/api/vote", json=payload), [body, body]
+                )
             )
         assert sorted(r.status_code for r in results) == [200, 409]
         assert c.get(data["audio"]).status_code == 409
@@ -409,10 +411,17 @@ def test_private_audio(monkeypatch):
         assert client.call_count == 1 and session.get.call_count == 4
         session.post.assert_not_called()
         assert session.get.call_args.args[0] == (
-            "https://example.supabase.co/storage/v1/object/bhaavcheck-private/" + CHECK + ".wav"
+            "https://example.supabase.co/storage/v1/object/bhaavcheck-private/"
+            + CHECK
+            + ".wav"
         )
-        assert session.get.call_args.kwargs == {"headers": {"apikey": "test"}, "follow_redirects": False}
-        session.get.return_value.raise_for_status.return_value.json.return_value = {"public": True}
+        assert session.get.call_args.kwargs == {
+            "headers": {"apikey": "test"},
+            "follow_redirects": False,
+        }
+        session.get.return_value.raise_for_status.return_value.json.return_value = {
+            "public": True
+        }
         with pytest.raises(ValueError):
             b.recording(CHECK)
         assert session.get.call_count == 5
@@ -491,9 +500,11 @@ def test_balancing_and_expired_link(study, monkeypatch):
 
 
 def test_invited_review(study):
-    from review.main import review, Action
-    from fastapi import HTTPException
     import time
+
+    from fastapi import HTTPException
+
+    from review.main import Action, review
 
     digest = "x" * 64
     with b.transaction() as run:
@@ -529,7 +540,7 @@ def test_invited_review(study):
 
 def test_languages_stay_independent(study, monkeypatch):
     c = browser()
-    for lang, (name, native) in b.LANGUAGES.items():
+    for lang, (_, native) in b.LANGUAGES.items():
         assert native in c.get("/vote?lang=" + lang).text
         if lang != "ta":
             assert c.get("/api/state?lang=" + lang).status_code == 403
@@ -600,11 +611,30 @@ def test_fewest_votes_then_mix(study):
         assert v.choose(run, prev["listener_id"], [same, dict(other, n=1)]) == "same"
         take = dict(same, experiment_id=prev["experiment_id"])
         different_voice = dict(take, id="voice", experiment_id="other-batch", n=3)
-        assert v.choose(run, prev["listener_id"], [take, different_voice],
-                        diverse=True, avoid_takes=True) == "voice"
+        assert (
+            v.choose(
+                run,
+                prev["listener_id"],
+                [take, different_voice],
+                diverse=True,
+                avoid_takes=True,
+            )
+            == "voice"
+        )
         alternative = dict(same, id="different", intended_emotion="neutral")
-        assert v.choose(run, prev["listener_id"], [same, alternative], diverse=True) == "different"
-        assert v.choose(run, prev["listener_id"], [same, alternative, dict(other, n=1)], diverse=True) == "other"
+        assert (
+            v.choose(run, prev["listener_id"], [same, alternative], diverse=True)
+            == "different"
+        )
+        assert (
+            v.choose(
+                run,
+                prev["listener_id"],
+                [same, alternative, dict(other, n=1)],
+                diverse=True,
+            )
+            == "other"
+        )
 
 
 def test_scene_pool_separation(study, monkeypatch):
@@ -649,8 +679,9 @@ def test_scene_pool_separation(study, monkeypatch):
 
 
 def test_round_size_and_check_bank_gates(study, monkeypatch):
-    from app.preparation import Manifest
     from pydantic import ValidationError
+
+    from app.preparation import Manifest
 
     raw = json.loads(os.environ["TA_STUDY"])
     legacy = b.Study.model_validate(raw)
@@ -686,11 +717,15 @@ def test_round_size_and_check_bank_gates(study, monkeypatch):
 )
 def test_review_to_release_to_findings(study, monkeypatch, request, per_listener):
     """Only temporary database rows and in-process audio fixtures."""
-    import base64, hashlib, contextlib
-    from app import store, lab, preparation, research
-    from review.main import review, Action
-    from fastapi import HTTPException
+    import base64
+    import contextlib
+    import hashlib
     from unittest.mock import Mock
+
+    from fastapi import HTTPException
+
+    from app import lab, preparation, research, store
+    from review.main import Action, review
 
     pool_ids = request.node.callspec.params["study"]
 
@@ -873,7 +908,9 @@ def test_old_or_mismatched_manifest_stays_closed(study, monkeypatch):
 def test_fleurs_requires_review_for_exact_audio_and_question():
     import base64
     import hashlib
+
     from fastapi import HTTPException
+
     from app import lab, preparation
 
     items = []
@@ -937,10 +974,13 @@ def test_credit_exposes_no_source_identifiers(study, monkeypatch):
 
 def test_temporary_language_link(study, monkeypatch, tmp_path):
     """Isolated owner -> gateway -> private service -> owner. No hosted writes."""
-    from app import listening, preparation, store, lab
-    from review import main as review_service
+    import base64
+    import hashlib
+
     from fastapi import HTTPException
-    import base64, hashlib
+
+    from app import lab, listening, preparation, store
+    from review import main as review_service
 
     @contextmanager
     def isolated():
@@ -1097,12 +1137,26 @@ def test_shared_entry_only_lists_live_public_studies(study, monkeypatch):
     for asset in ("home.css", "home.js", "listener.svg"):
         assert c.get("/listen/" + asset).status_code == 200
     assert c.get("/listen/index.html").status_code == 422
+    assert c.get("/listen/invitation.js").is_success
     assert c.get("/vote").url.path == "/languages"
     picker = c.get("/languages")
     assert picker.is_success and "no-store" in picker.headers["cache-control"]
     assert alias in picker.text and picker.text.count('class="language"') == 1
-    assert "தமிழ்" in picker.text and "Tamil" in picker.text and "12 clips" in picker.text
-    assert all(s not in picker.text for s in ("private sentence", "private voice", "secret wording", "Question 1", "happy", "pilot", "request_id"))
+    assert (
+        "தமிழ்" in picker.text and "Tamil" in picker.text and "12 clips" in picker.text
+    )
+    assert all(
+        s not in picker.text
+        for s in (
+            "private sentence",
+            "private voice",
+            "secret wording",
+            "Question 1",
+            "happy",
+            "pilot",
+            "request_id",
+        )
+    )
     assert not c.cookies
     with b.transaction() as run:
         assert run("select count(*) n from listeners").fetchone()["n"] == 0
@@ -1111,9 +1165,11 @@ def test_shared_entry_only_lists_live_public_studies(study, monkeypatch):
     assert c.get("/api/state?lang=invalid").status_code == 403
     assert c.get("/api/state?lang=" + v.PUBLIC_CODES["kn"]).status_code == 403
     for name, new in [
-        ("TA_RELEASE", "pilot"), ("TA_RELEASE", "closed"),
-        ("TA_SHARING_APPROVED", "no"), ("TA_PHONE_VERIFIED", "no"),
-        ("TA_STUDY", "malformed")
+        ("TA_RELEASE", "pilot"),
+        ("TA_RELEASE", "closed"),
+        ("TA_SHARING_APPROVED", "no"),
+        ("TA_PHONE_VERIFIED", "no"),
+        ("TA_STUDY", "malformed"),
     ]:
         with monkeypatch.context() as m:
             m.setenv(name, new)
@@ -1148,6 +1204,8 @@ def test_language_label_is_independent_of_first_language(study):
         page = browser().get("/vote?lang=" + v.PUBLIC_CODES[lang])
         assert page.is_success and f'data-language="{lang}"' in page.text
         assert f"{name} listening test" in page.text and native in page.text
+        assert "{{" not in page.text
+        assert f"/languages?after={v.PUBLIC_CODES[lang]}" in page.text
         assert '<option value="Tamil">Tamil · தமிழ்</option>' in page.text
 
 
@@ -1156,6 +1214,10 @@ def test_unavailable_picker_stays_private(study, monkeypatch):
     r = browser().get("/languages")
     assert r.status_code == 503 and "Refresh" in r.text
     assert "secret" not in r.text and "/vote?lang=" not in r.text
+    retry_url = "/languages?after=" + v.PUBLIC_CODES["ta"]
+    retry = browser().get(retry_url)
+    assert retry.status_code == 503 and f'href="{retry_url}"' in retry.text
+    assert "caught up" not in retry.text
 
 
 def test_switch_to_another_released_language(study, monkeypatch):
@@ -1163,7 +1225,9 @@ def test_switch_to_another_released_language(study, monkeypatch):
     ta = v.PUBLIC_CODES["ta"]
     en = v.PUBLIC_CODES["en"]
     assert 'href="/languages?after=' + ta + '"' in c.get("/vote?lang=ta").text
-    assert "caught up" in c.get("/languages?after=" + ta).text
+    finished = c.get("/languages?after=" + ta).text
+    assert "caught up" in finished and "Thanks for <em>listening!</em>" in finished
+    assert "Choose a language you understand" not in finished and "{{" not in finished
     monkeypatch.setattr(
         v,
         "public_languages",
@@ -1206,7 +1270,9 @@ def test_owner_release_and_private_phone_test(study, monkeypatch, request, lang)
             run("update experiments set source='audition'")
         run("""insert into experiment_details(experiment_id,sentence_count,settings)
             select id,1,'{}' from experiments""")
-        run("insert into study_releases values(?,?,'now')", lang, pool.model_dump_json())
+        run(
+            "insert into study_releases values(?,?,'now')", lang, pool.model_dump_json()
+        )
     monkeypatch.setenv(prefix + "_RELEASE", "public")
     monkeypatch.setenv(prefix + "_SHARING_APPROVED", "yes")
     monkeypatch.delenv(prefix + "_PHONE_VERIFIED", raising=False)
@@ -1237,7 +1303,9 @@ def test_owner_release_and_private_phone_test(study, monkeypatch, request, lang)
     for mode, invitation in [("pilot", key), ("public", "")]:
         client.headers["x-pilot"] = invitation
         assert client.get(state_url).json()["stage"] == "join"
-        state = client.post("/api/join?lang=" + lang, json=dict(PROFILE, token=mode)).json()
+        state = client.post(
+            "/api/join?lang=" + lang, json=dict(PROFILE, token=mode)
+        ).json()
         for _ in range(2):
             assert client.get(state["audio"] + "?lang=" + lang).is_success
             study[0] += 3
@@ -1250,15 +1318,20 @@ def test_owner_release_and_private_phone_test(study, monkeypatch, request, lang)
             assert client.get(state["audio"] + "?lang=" + lang).is_success
             study[0] += 3
             state = client.post(
-                "/api/vote?lang=" + lang, json={"step": state["step"], "emotion": "unsure"}
+                "/api/vote?lang=" + lang,
+                json={"step": state["step"], "emotion": "unsure"},
             ).json()
         assert state["stage"] == "done"
     with b.transaction() as run:
         for mode in ["pilot", "public"]:
-            assert run(
-                """select count(distinct clip_id) as n from votes v join listeners l
-                on l.id=v.listener_id where l.cohort=?""", v.round_key(mode, pool)
-            ).fetchone()["n"] == 15
+            assert (
+                run(
+                    """select count(distinct clip_id) as n from votes v join listeners l
+                on l.id=v.listener_id where l.cohort=?""",
+                    v.round_key(mode, pool),
+                ).fetchone()["n"]
+                == 15
+            )
         run("update clip_reviews set reviewed=false where clip_id=?", ids[0])
         run("insert into review_invites values('r',?,0,false,'now')", lang + "-IN")
         run(
@@ -1269,7 +1342,9 @@ def test_owner_release_and_private_phone_test(study, monkeypatch, request, lang)
     assert browser().get(state_url).status_code == 403
 
 
-def test_managed_pause_blocks_public_activity_and_preserves_progress(study, monkeypatch):
+def test_managed_pause_blocks_public_activity_and_preserves_progress(
+    study, monkeypatch
+):
     pool = b.Study.model_validate_json(os.environ["TA_STUDY"])
     monkeypatch.setenv("MANAGED_LANGUAGES", "ta")
     monkeypatch.setenv("TA_PILOT_KEY", "k" * 32)
@@ -1281,7 +1356,10 @@ def test_managed_pause_blocks_public_activity_and_preserves_progress(study, monk
     # Environment fallback cannot accidentally bypass missing controls.
     assert client.get(state_url).status_code == 403
     with b.transaction() as run:
-        run("insert into study_publications values('ta',?,false,1,'now')", b.round_digest(pool))
+        run(
+            "insert into study_publications values('ta',?,false,1,'now')",
+            b.round_digest(pool),
+        )
     state = passed(client, study)
     assert client.get(state["audio"]).is_success
     study[0] += 3
@@ -1289,7 +1367,9 @@ def test_managed_pause_blocks_public_activity_and_preserves_progress(study, monk
     with b.transaction() as run:
         run("update study_publications set paused=true")
     assert code not in client.get("/languages").text
-    assert client.get(state_url).status_code == client.get("/api/state").status_code == 423
+    assert (
+        client.get(state_url).status_code == client.get("/api/state").status_code == 423
+    )
     assert client.post("/api/vote", json=answer).status_code == 423
     assert client.get(state["audio"]).status_code == 423
     assert client.get(state_url, headers={"x-pilot": "bad"}).status_code == 403
@@ -1342,7 +1422,10 @@ def test_old_listener_resumes_original_assignment_and_timing(study, monkeypatch)
     assert client.post("/api/vote", json=body).json()["number"] == 2
     assert spy.call_args.kwargs["diverse"] is False
     with b.transaction() as run:
-        assert run("select clip_id from votes").fetchone()["clip_id"] == before["current_clip"]
+        assert (
+            run("select clip_id from votes").fetchone()["clip_id"]
+            == before["current_clip"]
+        )
 
 
 def test_check_still_requires_full_listen(study):
@@ -1361,11 +1444,11 @@ def test_inline_audio_is_committed_blind_and_resumable(study, monkeypatch):
     for n in range(2):
         assert response.content == b"private pcm"
         state = json.loads(response.headers["x-ballot-state"])
-        assert state["stage"] == "check" and state["number"] == n+1
+        assert state["stage"] == "check" and state["number"] == n + 1
         study[0] += 2
-        response = client.post("/api/check", json={
-            "step": state["step"], "response": check_answer(state)
-        })
+        response = client.post(
+            "/api/check", json={"step": state["step"], "response": check_answer(state)}
+        )
     for n in range(1, 13):
         assert response.status_code == 200
         assert response.headers["content-type"] == "audio/wav"
@@ -1395,7 +1478,9 @@ def test_inline_storage_failure_preserves_vote_and_ticket(study, monkeypatch):
     study[0] += 2
     body = {"step": state["step"], "emotion": "neutral"}
     with monkeypatch.context() as patch:
-        patch.setattr(b, "recording", Mock(side_effect=httpx.TimeoutException("timeout")))
+        patch.setattr(
+            b, "recording", Mock(side_effect=httpx.TimeoutException("timeout"))
+        )
         response = client.post("/api/vote", json=body, headers={"X-Playback": "inline"})
     new = response.json()
     assert new["number"] == 2 and new["step"] != state["step"]
@@ -1417,27 +1502,44 @@ def test_inline_withdrawal_during_fetch_rejected(study, monkeypatch):
         return b"withdrawn", 2
 
     monkeypatch.setattr(b, "recording", withdraw)
-    response = client.post("/api/vote", json={"step": state["step"], "emotion": "angry"},
-                           headers={"X-Playback": "inline"})
+    response = client.post(
+        "/api/vote",
+        json={"step": state["step"], "emotion": "angry"},
+        headers={"X-Playback": "inline"},
+    )
     assert response.status_code == 403 and b"withdrawn" not in response.content
     assert "x-ballot-state" not in response.headers
 
 
 def test_self_report_is_explicit_and_never_a_missing_check_fallback():
-    from app.preparation import Manifest, prepare_checks
     from fastapi import HTTPException
+
+    from app.preparation import Manifest, prepare_checks
 
     checked = b.Study(clips=ROUNDS, checks=CHECKS, human_reviewed=True)
     assert "self_reported" not in json.loads(checked.model_dump_json())
-    base = dict(language="bn", clips=ROUNDS, human_reviewed=False, checks=[], self_reported=True)
-    for change in (dict(language="ta"), dict(scene=CHECK), dict(human_reviewed=True),
-                   dict(checks=CHECKS), dict(self_reported=False)):
+    base = dict(
+        language="bn", clips=ROUNDS, human_reviewed=False, checks=[], self_reported=True
+    )
+    for change in (
+        dict(language="ta"),
+        dict(scene=CHECK),
+        dict(human_reviewed=True),
+        dict(checks=CHECKS),
+        dict(self_reported=False),
+    ):
         with pytest.raises(ValueError):
             b.Study(**{**base, **change})
     data = Manifest(language="bn", ids=ROUNDS, human_reviewed=False, self_reported=True)
     assert prepare_checks(data) == ([], [])
-    for change in (dict(listening_id=CHECK), dict(reuse_checks=True), dict(language="hi"),
-                   dict(scene=CHECK), dict(self_reported=False), dict(human_reviewed=True)):
+    for change in (
+        dict(listening_id=CHECK),
+        dict(reuse_checks=True),
+        dict(language="hi"),
+        dict(scene=CHECK),
+        dict(self_reported=False),
+        dict(human_reviewed=True),
+    ):
         with pytest.raises(HTTPException):
             prepare_checks(data.model_copy(update=change))
 
@@ -1445,7 +1547,7 @@ def test_self_report_is_explicit_and_never_a_missing_check_fallback():
 @pytest.mark.parametrize("study", [[f"{i:032x}" for i in range(16)]], indirect=True)
 @pytest.mark.parametrize("lang", sorted(b.SELF_REPORT_LANGUAGES))
 def test_self_reported_public_and_pilot(study, monkeypatch, request, lang):
-    from app import store, research, preparation
+    from app import preparation, research, store
 
     @contextmanager
     def isolated():
@@ -1462,8 +1564,13 @@ def test_self_reported_public_and_pilot(study, monkeypatch, request, lang):
         run("update experiments set language=?,source='audition'", lang + "-IN")
         run("""insert into experiment_details(experiment_id,sentence_count,settings)
             select id,1,'{}' from experiments""")
-    data = preparation.Manifest(language=lang, ids=ids, human_reviewed=False,
-                                per_listener=15, self_reported=True)
+    data = preparation.Manifest(
+        language=lang,
+        ids=ids,
+        human_reviewed=False,
+        per_listener=15,
+        self_reported=True,
+    )
     assert preparation.prepare(data) == {"count": 16}
     with b.transaction() as run:
         raw = run("select manifest from study_releases").fetchone()["manifest"]
@@ -1487,14 +1594,16 @@ def test_self_reported_public_and_pilot(study, monkeypatch, request, lang):
         changed.setenv(prefix + "OWNER_ROUND", "a" * 64)
         assert client.get(state_url).status_code == 403
     assert "Self-report" in client.get("/languages").text
-    summary, = preparation.release_summaries()
+    (summary,) = preparation.release_summaries()
     assert summary["self_reported"] and summary["check_count"] == 0
     key = "p" * 32
     monkeypatch.setenv(prefix + "PILOT_KEY", key)
     for mode, invitation in (("pilot", key), ("public", "")):
         client.headers["x-pilot"] = invitation
         initial = client.get(state_url).json()
-        assert initial["self_reported"] == b.LANGUAGES[lang][0] and initial["total"] == 15
+        assert (
+            initial["self_reported"] == b.LANGUAGES[lang][0] and initial["total"] == 15
+        )
         assert client.post("/api/join" + query, json=PROFILE).status_code == 422
         profile = dict(PROFILE, understands=True, token=mode)
         headers = {"X-Playback": "inline"} if mode == "public" else {}
@@ -1504,7 +1613,12 @@ def test_self_reported_public_and_pilot(study, monkeypatch, request, lang):
             state = json.loads(joined.headers["x-ballot-state"])
         else:
             state = joined.json()
-        assert client.post("/api/check" + query, json=dict(step=state["step"], response="1")).status_code == 409
+        assert (
+            client.post(
+                "/api/check" + query, json=dict(step=state["step"], response="1")
+            ).status_code
+            == 409
+        )
         for i in range(15):
             assert state["stage"] == "vote" and state["number"] == i + 1
             assert state["protocol"] == 2 and "question" not in state
@@ -1517,9 +1631,14 @@ def test_self_reported_public_and_pilot(study, monkeypatch, request, lang):
             state = client.post("/api/vote" + query, json=vote).json()
         assert state == {"stage": "done"}
         with b.transaction() as run:
-            row = run("select passed_check, choices from listeners where cohort=?",
-                      v.round_key(mode, pool)).fetchone()
-            assert not row["passed_check"] and json.loads(row["choices"])[0]["self_reported"]
+            row = run(
+                "select passed_check, choices from listeners where cohort=?",
+                v.round_key(mode, pool),
+            ).fetchone()
+            assert (
+                not row["passed_check"]
+                and json.loads(row["choices"])[0]["self_reported"]
+            )
     assert b.httpx.post.call_count == 2
     assert preparation.pilot_progress()[0]["votes"] == 15
     assert research.report()["total"]["votes"] == 0
@@ -1533,18 +1652,24 @@ def test_self_reported_public_and_pilot(study, monkeypatch, request, lang):
         assert b"self-reported" in research.results(label, download="md").body
     with b.transaction() as run:
         run("update listeners set quality_status='review'")
-    held, = research.report(lang)["held"]
+    (held,) = research.report(lang)["held"]
     assert not research.report()["held"]
     research.decide(held["id"], "cleared")
     assert research.report(lang)["total"]["votes"] == 15
-    preparation.change_availability(lang, preparation.Availability(paused=True, version=1))
+    preparation.change_availability(
+        lang, preparation.Availability(paused=True, version=1)
+    )
     assert browser().get(state_url).status_code == 423
-    preparation.change_availability(lang, preparation.Availability(paused=False, version=2))
+    preparation.change_availability(
+        lang, preparation.Availability(paused=False, version=2)
+    )
     assert browser().get(state_url).is_success
+
 
 def test_lossless_transport(study, monkeypatch, capsys):
     import io
     import wave
+
     import soundfile as sf
 
     wav = io.BytesIO()
@@ -1560,7 +1685,7 @@ def test_lossless_transport(study, monkeypatch, capsys):
     monkeypatch.setenv("VERCEL", "1")
     client.headers["x-vercel-forwarded-for"] = "127.0.0.1"
     response = client.get(state["audio"])
-    assert client.get(state["audio"], headers={"X-Audio-Format":"wav"}).content == raw
+    assert client.get(state["audio"], headers={"X-Audio-Format": "wav"}).content == raw
     for i in range(2):
         assert response.headers["content-type"] == "audio/flac"
         assert len(response.content) < len(raw)
@@ -1569,12 +1694,17 @@ def test_lossless_transport(study, monkeypatch, capsys):
             assert src.samplerate == 22050 and src.channels == 1
             assert bytes(src.buffer_read(-1, dtype="int16")) == frames
         study[0] += 7
-        response = client.post("/api/vote", json=dict(step=state["step"], emotion="sad"),
-                               headers={"X-Clip-Ms": "flac,145,1220,32" if not i else "private input"})
+        response = client.post(
+            "/api/vote",
+            json=dict(step=state["step"], emotion="sad"),
+            headers={"X-Clip-Ms": "flac,145,1220,32" if not i else "private input"},
+        )
         state = json.loads(response.headers["x-ballot-state"])
     log = capsys.readouterr().out
     assert log.count("clip_client_ms") == 1 and '"body": 1220' in log
     assert "private input" not in log and state["step"] not in log
-    monkeypatch.setattr(sf, "SoundFile", Mock(side_effect=RuntimeError("codec unavailable")))
+    monkeypatch.setattr(
+        sf, "SoundFile", Mock(side_effect=RuntimeError("codec unavailable"))
+    )
     assert b.transport_audio(raw, True) == (raw, "audio/wav")
     assert b.transport_audio(raw[:100], True) == (raw[:100], "audio/wav")

@@ -1,13 +1,15 @@
 """Bounded 105B tool loop. Never send the Studio report, free text or provider IDs."""
 
 from __future__ import annotations
+
 import json
 import re
-from time import monotonic
 from fractions import Fraction
+from time import monotonic
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
 from app import preparation
 from app.evidence import EMOTIONS, LABELS, TOOLS, disclosure
 
@@ -140,7 +142,7 @@ def analyze(w, q):
     def put(name, items):
         if items:
             safe[name] = [
-                dict(item, ref=f"E{list(TOOLS).index(name)+1}.{i+1}")
+                dict(item, ref=f"E{list(TOOLS).index(name) + 1}.{i + 1}")
                 for i, item in enumerate(items)
             ]
 
@@ -192,7 +194,7 @@ def analyze(w, q):
                     name,
                     [
                         dict(
-                            code=f"G{i+1}",
+                            code=f"G{i + 1}",
                             block=x.get("block", 0),
                             **(
                                 {"meaning": x["group"]}
@@ -212,19 +214,19 @@ def analyze(w, q):
                     ],
                 )
     design = "coverage" if barriers else DEFAULTS.get(q.tool, "contrast")
-    observed = f'{q.target.title()} · {row["correct"]} recognized, {row["confused"]} confused and {row["unsure"]} uncertain out of {row["votes"]} votes from {row["sessions"]} sessions.'
+    observed = f"{q.target.title()} · {row['correct']} recognized, {row['confused']} confused and {row['unsure']} uncertain out of {row['votes']} votes from {row['sessions']} sessions."
     if selected:
-        observed += f' Heard as {selected} in {row["heard"][selected]} judgments.'
+        observed += f" Heard as {selected} in {row['heard'][selected]} judgments."
     if len(choices) > 1 and not q.heard:
         observed += " Tied alternatives · " + ", ".join(choices) + "."
     if q.tool in slices and not barriers:
         first, second = candidates[:2]
         observed += (
-            f' In the first comparison, G1 had {first["correct"]} matches in {first["votes"]} judgments '
-            f'and G2 had {second["correct"]} in {second["votes"]}. Compare within each set only.'
+            f" In the first comparison, G1 had {first['correct']} matches in {first['votes']} judgments "
+            f"and G2 had {second['correct']} in {second['votes']}. Compare within each set only."
         )
     if q.tool == "get_coverage":
-        observed += f' Overall · {w["total"]["votes"]} judgments from {w["total"]["sessions"]} sessions in this selection.'
+        observed += f" Overall · {w['total']['votes']} judgments from {w['total']['sessions']} sessions in this selection."
     if q.tool == "get_confusion_matrix" and not barriers:
         top = max(Fraction(r["confused"], r["votes"]) for r in w["matrix"])
         tied = [
@@ -238,7 +240,7 @@ def analyze(w, q):
             else " No confusion recorded."
         )
     if q.tool == "get_coverage_gaps":
-        observed += f' Current selection needs {sum(c["gap"] for c in w["coverage"])} additional judgments in this slice to reach {q.scope.min_votes} per take.'
+        observed += f" Current selection needs {sum(c['gap'] for c in w['coverage'])} additional judgments in this slice to reach {q.scope.min_votes} per take."
     return dict(
         observed=observed,
         limits=limits,

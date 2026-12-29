@@ -7,10 +7,11 @@ from contextlib import contextmanager
 from functools import lru_cache
 from time import time
 from typing import Literal
-from fastapi import FastAPI, HTTPException, Header
-from pydantic import BaseModel, Field
+
+from fastapi import FastAPI, Header, HTTPException
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+from pydantic import BaseModel, Field
 
 app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
 

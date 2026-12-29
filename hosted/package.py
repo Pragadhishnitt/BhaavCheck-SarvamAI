@@ -1,9 +1,9 @@
 """Prepare a clean, standalone Studio project from an explicit source list."""
 
 import json
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 

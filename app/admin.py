@@ -1,25 +1,31 @@
+"""Owner sessions, Library reads and recording actions shared by both Studio servers."""
+
+import json
 import os
 import secrets
 import time
 from collections import defaultdict, deque
 from threading import Lock
 
-from app import voices, dictate, archive, hosted_access
-from app.research_agent import routes as agent_routes
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from app import (
-    listening,
+    archive,
+    dictate,
+    hosted_access,
     lab,
+    listening,
     local_takes,
+    preparation,
+    research,
+    scenes,
     store,
     studio,
-    research,
-    preparation,
-    scenes,
+    voices,
 )
+from app.research_agent import routes as agent_routes
 
 router = APIRouter(prefix="/api/admin")
 attempts = defaultdict(deque)
@@ -100,8 +106,8 @@ def logout(request: Request):
 
 @private.get("/local")
 def local_library():
-    return studio.json.loads(
-        studio.clean(studio.json.dumps(local_takes.latest(), ensure_ascii=False))
+    return json.loads(
+        studio.clean(json.dumps(local_takes.latest(), ensure_ascii=False))
     )
 
 
@@ -174,6 +180,7 @@ def library():
         "tts": studio.enabled("TTS") and bool(lab.MODEL),
         "stt": studio.enabled("STT"),
         "dictate": studio.enabled("DICTATE"),
+        "preparation_tools": preparation.enabled_tools(),
         "research": studio.enabled("CHAT") and studio.enabled("RESEARCH"),
         "remote": store.REMOTE,
         "importable": not store.REMOTE and (lab.DATA / "live/latest.json").exists(),
@@ -199,7 +206,7 @@ def create(data: studio.Experiment):
 @private.post("/comparisons")
 def compare_voices(data: studio.Comparison):
     ids = studio.compare_voices(data)
-    return {"clips": [clip for eid in ids for clip in studio.library(eid)]}
+    return {"clips": studio.batch_clips(ids)}
 
 
 @private.post("/import")
@@ -249,7 +256,7 @@ def review(cid: str, data: Review):
         do update set flags=excluded.flags, notes=excluded.notes, reviewed=excluded.reviewed,
         updated_at=excluded.updated_at""",
         cid,
-        studio.json.dumps(data.flags),
+        json.dumps(data.flags),
         data.notes,
         data.reviewed,
         studio.now(),

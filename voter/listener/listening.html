@@ -1,43 +1,101 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow,noarchive">
-<title>BhaavCheck · Listening review</title>
-<link rel="icon" href="/listen/icon.svg">
-<link rel="stylesheet" href="/listen/vote.css">
-<script defer src="/language-review.js"></script>
-</head>
-<body class="listeningReview">
-<header><img src="/listen/icon.svg" width="32" height="32" alt="">BhaavCheck <small>Private review</small></header>
-<main>
-<section id="status" aria-live="polite"><h1>Checking your link…</h1><p></p><button hidden type="button">Try again</button></section>
-<form hidden>
-<div class="between"><span class="eyebrow" id="language"></span><strong id="number" aria-live="polite"></strong></div>
-<progress aria-label="Recordings checked"></progress>
-<h1 tabindex="-1" id="title">Listen and check</h1>
-<p id="intro">Listen to the recording and answer the question. Flag any unclear speech or wording before saving.</p>
-<h2 id="question" lang="en"></h2>
-<div class="player">
-<button type="button" id="play" aria-label="Play recording" disabled>▶</button>
-<div><div class="between"><b id="playState" role="status">Loading…</b><span class="small" id="time"></span></div>
-<progress id="played" aria-label="Audio playback" max="1" value="0"></progress></div>
-</div>
-<audio preload="auto" playsinline></audio>
-<fieldset disabled id="response">
-<label>Your answer<input type="text" id="answer" inputmode="numeric" autocomplete="off" maxlength="9" placeholder="Digits only"></label>
-<p id="clarity">Is the speech clear and the question unambiguous?</p>
-<div class="grid" role="radiogroup" aria-labelledby="clarity">
-<label><input type="radio" name="quality" value="clear" required>Clear</label>
-<label><input type="radio" name="quality" value="flag" required>Needs work</label>
-</div>
-<label hidden id="feedback">What needs fixing?<textarea id="note" rows="2" maxlength="300" placeholder="Mention unclear words or a question that could have two answers."></textarea></label>
-</fieldset>
-<p id="error" role="alert" hidden></p>
-<button id="save" disabled>Save and continue →</button>
-<p class="small" id="privacy">Your answers and notes go privately to the organizer. Please skip the blind vote for this language.</p>
-</form>
-<footer class="small" hidden>Human speech from <a href="https://huggingface.co/datasets/google/fleurs" rel="noreferrer" target="_blank">Google FLEURS</a> · Conneau et al. · <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer" target="_blank">CC BY 4.0</a> · Converted to WAV and level adjusted.</footer>
-</main>
-</body></html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow,noarchive" />
+    <title>BhaavCheck · Listening review</title>
+    <link rel="icon" href="/listen/icon.svg" />
+    <link rel="stylesheet" href="/listen/vote.css" />
+    <script defer src="/listen/invitation.js"></script>
+    <script defer src="/language-review.js"></script>
+  </head>
+  <body class="listeningReview">
+    <header>
+      <img src="/listen/icon.svg" width="32" height="32" alt="" />
+      BhaavCheck
+      <small>Private review</small>
+    </header>
+    <main>
+      <section id="status" aria-live="polite">
+        <h1>Checking your link…</h1>
+        <p></p>
+        <button hidden type="button">Try again</button>
+      </section>
+      <form hidden>
+        <div class="between">
+          <span class="eyebrow" id="language"></span>
+          <strong id="number" aria-live="polite"></strong>
+        </div>
+        <progress aria-label="Recordings checked"></progress>
+        <h1 tabindex="-1" id="title">Listen and check</h1>
+        <p id="intro">
+          Listen to the recording and answer the question. Flag any unclear speech or wording before
+          saving.
+        </p>
+        <h2 id="question" lang="en"></h2>
+        <div class="player">
+          <button type="button" id="play" aria-label="Play recording" disabled>▶</button>
+          <div>
+            <div class="between">
+              <b id="playState" role="status">Loading…</b>
+              <span class="small" id="time"></span>
+            </div>
+            <progress id="played" aria-label="Audio playback" max="1" value="0"></progress>
+          </div>
+        </div>
+        <audio preload="auto" playsinline></audio>
+        <fieldset disabled id="response">
+          <label>
+            Your answer
+            <input
+              type="text"
+              id="answer"
+              inputmode="numeric"
+              autocomplete="off"
+              maxlength="9"
+              placeholder="Digits only"
+            />
+          </label>
+          <p id="clarity">Is the speech clear and the question unambiguous?</p>
+          <div class="grid" role="radiogroup" aria-labelledby="clarity">
+            <label>
+              <input type="radio" name="quality" value="clear" required />
+              Clear
+            </label>
+            <label>
+              <input type="radio" name="quality" value="flag" required />
+              Needs work
+            </label>
+          </div>
+          <label hidden id="feedback">
+            What needs fixing?
+            <textarea
+              id="note"
+              rows="2"
+              maxlength="300"
+              placeholder="Mention unclear words or a question that could have two answers."
+            ></textarea>
+          </label>
+        </fieldset>
+        <p id="error" role="alert" hidden></p>
+        <button id="save" disabled>Save and continue →</button>
+        <p class="small" id="privacy">
+          Your answers and notes go privately to the organizer. Please skip the blind vote for this
+          language.
+        </p>
+      </form>
+      <footer class="small" hidden>
+        Human speech from
+        <a href="https://huggingface.co/datasets/google/fleurs" rel="noreferrer" target="_blank">
+          Google FLEURS
+        </a>
+        · Conneau et al. ·
+        <a href="https://creativecommons.org/licenses/by/4.0/" rel="noreferrer" target="_blank">
+          CC BY 4.0
+        </a>
+        · Converted to WAV and level adjusted.
+      </footer>
+    </main>
+  </body>
+</html>

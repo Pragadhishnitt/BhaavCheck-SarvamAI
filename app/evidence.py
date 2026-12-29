@@ -1,10 +1,11 @@
 """Pure analysis of one owner snapshot. Only disclosure() can feed an external tool."""
 
-from collections import Counter, defaultdict
-from datetime import datetime, timezone, timedelta
-from hashlib import sha256
 import json
 import re
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+
 from app.lab import EMOTIONS
 
 TOOLS = {
@@ -161,7 +162,7 @@ def build(votes, inventory, scope, rounds, captured):
         )
     snapshot = digest(["v4.1", scope, votes, inventory])
     words = sorted({(v["study_language"], v["sentence"]) for v in votes})
-    codes = {pair: f"W{i+1:02}" for i, pair in enumerate(words)}
+    codes = {pair: f"W{i + 1:02}" for i, pair in enumerate(words)}
     for v in votes:
         v["wording"] = codes[v["study_language"], v["sentence"]]
     targets = groups(votes, lambda r: r["intended_emotion"])
@@ -179,7 +180,7 @@ def build(votes, inventory, scope, rounds, captured):
                 ready=missing.count(0),
                 deficits=[
                     dict(clip=cid, needed=gap)
-                    for cid, gap in zip(clips, missing)
+                    for cid, gap in zip(clips, missing, strict=True)
                     if gap
                 ],
                 gap=sum(missing),
@@ -245,11 +246,13 @@ def build(votes, inventory, scope, rounds, captured):
             ]
     dates = split_by(
         votes,
-        lambda v: datetime.fromtimestamp(
-            v["completed_at"], timezone(timedelta(hours=5, minutes=30))
-        )
-        .date()
-        .isoformat(),
+        lambda v: (
+            datetime.fromtimestamp(
+                v["completed_at"], timezone(timedelta(hours=5, minutes=30))
+            )
+            .date()
+            .isoformat()
+        ),
     )
     return dict(
         snapshot=snapshot,

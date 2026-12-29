@@ -5,9 +5,11 @@ import json
 import wave
 from collections import defaultdict
 from uuid import uuid4
+
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
-from app import studio, lab, store, research
+
+from app import lab, research, store, studio
 from app.preparation import call, one, require
 
 router = APIRouter()
@@ -82,34 +84,21 @@ def create(data: Scene):
         and lab.MODEL,
         "Confirm the exact speech call count.",
     )
-    for line in data.lines:
-        require(
-            not store.rows(
-                "select 1 from study_drafts where language=? and wording=?",
-                data.language,
-                line.text.strip(),
-            ),
-            "Keep study translations separate from scene scripts.",
-        )
-        require(line.voice in studio.voices(data.language))
-        try:
-            lab.prompt(
-                line.text, line.emotion, data.language, scene=True, per_sentence=True
-            )
-        except ValueError as exc:
-            raise HTTPException(422, str(exc))
+    # Each line goes through the normal experiment validation. Keep the parent
+    # and every queued take in one transaction, even if a later line is invalid.
     sid = uuid4().hex
-    store.write(
-        "insert into scenes(id,title,language,created_at) values(?,?,?,?)",
-        sid,
-        data.title,
-        data.language,
-        studio.now(),
-    )
-    clips = []
-    for i, line in enumerate(data.lines, 1):
-        eid = studio.create(
-            studio.Experiment(
+    experiment_ids = []
+    with store.connection() as db:
+        store.execute(
+            db,
+            "insert into scenes(id,title,language,created_at) values(?,?,?,?)",
+            sid,
+            data.title,
+            data.language,
+            studio.now(),
+        )
+        for i, line in enumerate(data.lines, 1):
+            experiment = studio.Experiment(
                 sentence=line.text,
                 language=data.language,
                 voice=line.voice,
@@ -122,9 +111,8 @@ def create(data: Scene):
                 speaker=line.speaker,
                 line_order=i,
             )
-        )
-        clips.extend(studio.library(eid))
-    return {"id": sid, "clips": clips}
+            experiment_ids.append(studio.create(experiment, db=db))
+    return {"id": sid, "clips": studio.batch_clips(experiment_ids)}
 
 
 def winner(rows, override=None):
@@ -241,7 +229,7 @@ def assemble(sid: str):
     except (ValueError, wave.Error):
         raise HTTPException(
             422, "Use valid WAVs with matching rate, channels and sample width."
-        )
+        ) from None
     key = store.save_stitched(raw)
     store.write(
         "update scenes set audio_id=?,selected=? where id=?",

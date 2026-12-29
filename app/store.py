@@ -1,9 +1,9 @@
 """One data model for local SQLite and the project's private PostgreSQL database."""
 
-import os
 import logging
+import os
 import sqlite3
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -50,36 +50,36 @@ def connection():
                 db.execute("set local search_path = bc_studio, pg_catalog")
             yield db
         return
-    else:
-        HOME.mkdir(exist_ok=True, parents=True)
-        db = sqlite3.connect(HOME / "studio.sqlite3", timeout=10)
+    HOME.mkdir(exist_ok=True, parents=True)
+    with closing(sqlite3.connect(HOME / "studio.sqlite3", timeout=10)) as db:
         db.row_factory = sqlite3.Row
         db.execute("pragma foreign_keys=on")
-        if not db.execute(
-            "select 1 from sqlite_master where name='experiments'"
-        ).fetchone():
-            db.executescript(SCHEMA.split("ALTER TABLE")[0] + "COMMIT;")
-        if not db.execute(
-            "select 1 from sqlite_master where name='study_releases'"
-        ).fetchone():
-            for name in ("002_voting.sql", "003_research.sql"):
-                sql = (lab.ROOT / "migrations" / name).read_text()
-                db.executescript(sql.split("ALTER TABLE")[0] + "COMMIT;")
-        if not db.execute(
-            "select 1 from sqlite_master where name='listening_banks'"
-        ).fetchone():
-            sql = (lab.ROOT / "migrations/004_listening_reviews.sql").read_text()
-            db.executescript(sql.split("ALTER TABLE")[0] + "COMMIT;")
-        if not db.execute(
-            "select 1 from sqlite_master where name='study_publications'"
-        ).fetchone():
-            sql = (lab.ROOT / "migrations/005_publication.sql").read_text()
-            db.executescript(sql.split("ALTER TABLE")[0] + "COMMIT;")
-    try:
+        initialize_local(db)
         with db:
             yield db
-    finally:
-        db.close()
+
+
+# Each migration starts with portable DDL followed by PostgreSQL-only row
+# security statements. Check each independently when upgrading an old store.
+LOCAL_MIGRATIONS = (
+    ("experiments", "001_studio.sql"),
+    ("listeners", "002_voting.sql"),
+    ("study_releases", "003_research.sql"),
+    ("listening_banks", "004_listening_reviews.sql"),
+    ("study_publications", "005_publication.sql"),
+)
+
+
+def initialize_local(db: sqlite3.Connection) -> None:
+    tables = {
+        row[0]
+        for row in db.execute("select name from sqlite_master where type='table'")
+    }
+    for table, filename in LOCAL_MIGRATIONS:
+        if table not in tables:
+            sql = (lab.ROOT / "migrations" / filename).read_text(encoding="utf-8")
+            portable, _, _ = sql.partition("ALTER TABLE")
+            db.executescript(portable + "COMMIT;")
 
 
 def execute(db, sql, *args):

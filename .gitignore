@@ -19,3 +19,7 @@ BhaavCheck-*-speaker*.txt
 BhaavCheck-FLEURS/
 BhaavCheck-*-listening-review*.json
 BhaavCheck-*-listen*.html
+
+# Optional development tools
+.ruff_cache/
+node_modules/

@@ -10,12 +10,15 @@ import time
 import zipfile
 from pathlib import Path
 from uuid import uuid4
+
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import Field
-from app import research, studio, store
+
+from app import research, store, studio
+from app.evidence import EMOTIONS, TOOLS, disclosure
+
 from . import hosted
-from app.evidence import disclosure, digest, TOOLS, EMOTIONS, LABELS
-from .harness import Investigation, Strict, IDEAS, DESIGNS, analyze, run_model
+from .harness import DESIGNS, IDEAS, Investigation, Strict, analyze, run_model
 
 router = APIRouter(prefix="/research-agent")
 guard = threading.Lock()
@@ -344,21 +347,21 @@ def history():
 def feedback(r):
     target = r["target"]
     cell = next(x for x in r["matrix"] if x["target"] == target)
-    observation = f'{cell["votes"]} judgments from {cell["sessions"]} sessions.'
+    observation = f"{cell['votes']} judgments from {cell['sessions']} sessions."
     if "correct" in cell:
-        observation += f' {cell["correct"]} matched the requested emotion.'
+        observation += f" {cell['correct']} matched the requested emotion."
     if "confused" in cell:
-        observation += f' {cell["confused"]} were heard as another emotion.'
+        observation += f" {cell['confused']} were heard as another emotion."
     if r.get("response"):
-        observation += f' {r["count"]} were heard as {r["response"]}.'
+        observation += f" {r['count']} were heard as {r['response']}."
     return "\n\n".join(
         [
-            f'## {r["language"]} · {target} · {r["snapshot"]}',
-            f'Question — {TOOLS[r["tool"]]}',
+            f"## {r['language']} · {target} · {r['snapshot']}",
+            f"Question — {TOOLS[r['tool']]}",
             f"Expected — The listener identifies the requested emotion, {target}.",
             "Observed — " + observation,
-            f'Evidence — evidence-summary.csv, row keyed by {r["snapshot"]}, {r["language"]}, {target}.',
-            f'Scope — {r["method"]}, {r["audience"]}, playback {r["protocol"]}, captured {r["captured"]}.',
+            f"Evidence — evidence-summary.csv, row keyed by {r['snapshot']}, {r['language']}, {target}.",
+            f"Scope — {r['method']}, {r['audience']}, playback {r['protocol']}, captured {r['captured']}.",
             "Limits — " + " ".join(r["cautions"]),
             "Hypothesis — " + r["hypothesis"],
             "Proposed test — " + DESIGNS[r["design"]],
@@ -414,7 +417,7 @@ def package(rows, *, guest=False):
         z.writestr(
             "coverage-summary.csv",
             "snapshot,supported_targets\n"
-            + "".join(f'{r["snapshot"]},{len(r["matrix"])}\n' for r in rows),
+            + "".join(f"{r['snapshot']},{len(r['matrix'])}\n" for r in rows),
         )
         z.writestr(
             "proposed-experiments.json",

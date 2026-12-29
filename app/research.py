@@ -6,13 +6,16 @@ import json
 import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from html import escape
 from statistics import mean
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Response
+
+from app import evidence as analysis
+from app import lab, store, studio
 from app.insights import confusion_brief
 from voter.ballot import SELF_REPORT_LANGUAGES
-from typing import Literal
-from fastapi import APIRouter, HTTPException, Response
-from app import lab, store, studio, evidence as analysis
-from html import escape
 
 router = APIRouter()
 LABELS = (*lab.EMOTIONS, "unsure")
@@ -57,13 +60,20 @@ def eligible(scene=None, *, self_reported=False):
 
 
 def eligible_query(
-    scene=None, *, self_reported=False, extended=False, language="all", counts=False,
+    scene=None,
+    *,
+    self_reported=False,
+    extended=False,
+    language="all",
+    counts=False,
     emotion_counts=False,
 ):
     prefix = (
         "public-self-"
         if self_reported
-        else "public-scene-" if scene else "public-study-"
+        else "public-scene-"
+        if scene
+        else "public-study-"
     )
     # Only completed, cleared public cohorts. Scene clips are never part of a study.
     extra = (
@@ -102,7 +112,9 @@ def eligible_query(
             f"count(*) filter (where v.heard_emotion='{key}') as {key}"
             for key in LABELS
         )
-        joins = "join study_publications published on published.language=l.study_language"
+        joins = (
+            "join study_publications published on published.language=l.study_language"
+        )
     sql = f"""select {columns} from votes v join listeners l on l.id=v.listener_id join clips c on c.id=v.clip_id
         join experiments e on e.id=c.experiment_id
         left join experiment_details d on d.experiment_id=e.id
@@ -287,7 +299,9 @@ def report(
                 for v in votes
                 if v["pair_group"] and v["sentence_count"] in (1, 2, 4, 6)
             ],
-            lambda v: f"{v['pair_group']} · {v['language']} · {v['voice']} · {v['intended_emotion']} · {v['sentence_count']} sentences",
+            lambda v: (
+                f"{v['pair_group']} · {v['language']} · {v['voice']} · {v['intended_emotion']} · {v['sentence_count']} sentences"
+            ),
         ),
         takes=takes,
         quality=[q for q in quality if language in ("all", q["study_language"])],
@@ -428,7 +442,7 @@ def results(
                 if "take_no" in row:
                     name += f" · {row['language']} · take {row['take_no']} · {row['latency_ms']} ms · {row['status']}"
                 buf.write(
-                    f"\n- {name} · {row.get('intended_emotion','')} · {rate} · {row['listeners']} listeners · {row['votes']} votes · {row['caution']} · "
+                    f"\n- {name} · {row.get('intended_emotion', '')} · {rate} · {row['listeners']} listeners · {row['votes']} votes · {row['caution']} · "
                     + ", ".join(
                         f"{k} {row[k]}" for k in (*LABELS, "robotic", "wrong_word")
                     )

@@ -1,9 +1,12 @@
 """Hosted run registry. One HTTP request owns execution until its final result."""
 
 import json
+
 from fastapi import HTTPException
 from psycopg.errors import UniqueViolation
+
 from app import store, studio
+
 from .harness import Investigation, analyze
 
 
@@ -33,7 +36,9 @@ def job_for(token):
         "status": (
             "cancelled"
             if row["cancelled"]
-            else "checking" if state == "preview" else state
+            else "checking"
+            if state == "preview"
+            else state
         )
     }
 

@@ -1,11 +1,13 @@
+"""Validate speech plans, queue experiments and process individual paid takes."""
+
 import base64
 import json
-import os
 import math
-from contextlib import nullcontext
+import os
 import re
 import time
 import unicodedata
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from uuid import uuid4
@@ -207,18 +209,18 @@ def create(
             for e in data.emotions
         }
     except ValueError as exc:
-        raise HTTPException(422, str(exc))
+        raise HTTPException(422, str(exc)) from exc
     eid = uuid4().hex if imported is None else source
-    with store.connection() if db is None else nullcontext(db) as db:
+    with store.connection() if db is None else nullcontext(db) as connection:
         if (
             imported is not None
             and store.execute(
-                db, "select id from experiments where id=?", eid
+                connection, "select id from experiments where id=?", eid
             ).fetchone()
         ):
             return eid
         store.execute(
-            db,
+            connection,
             "insert into experiments values(?,?,?,?,?,?,?,?,?)",
             eid,
             now(),
@@ -236,7 +238,7 @@ def create(
         revision = None
         if data.draft_id:
             draft = store.execute(
-                db,
+                connection,
                 f"""select d.revision,d.wording,{DRAFT_STATUS}
                 from study_drafts d where d.id=? and d.language=?""",
                 data.draft_id,
@@ -252,7 +254,7 @@ def create(
                 )
             revision = draft["revision"]
         elif store.execute(
-            db,
+            connection,
             "select 1 from study_drafts where language=? and wording=?",
             data.language,
             wording,
@@ -263,7 +265,7 @@ def create(
             or not data.speaker
             or len(data.emotions) != 1
             or not store.execute(
-                db,
+                connection,
                 "select 1 from scenes where id=? and language=?",
                 data.scene_id,
                 data.language,
@@ -282,7 +284,7 @@ def create(
             )
         )
         store.execute(
-            db,
+            connection,
             """insert into experiment_details(experiment_id,draft_id,revision,pair_group,scene_id,
             line_order,speaker,sentence_count,settings) values(?,?,?,?,?,?,?,?,?)""",
             eid,
@@ -317,11 +319,11 @@ def create(
                 if imported is None:
                     pending.append(args)
                     continue
-                store.execute(db, sql, *args)
+                store.execute(connection, sql, *args)
                 row, raw = imported[n - 1]
                 path = store.put(cid, raw)
                 store.execute(
-                    db,
+                    connection,
                     """update clips set status='ready', audio_path=?,duration=?,
                    latency_ms=?,request_id=?,warnings=? where id=?""",
                     path,
@@ -332,7 +334,7 @@ def create(
                     cid,
                 )
         if pending:
-            cursor = db.cursor()
+            cursor = connection.cursor()
             cursor.executemany(sql.replace("?", "%s") if store.REMOTE else sql, pending)
     return eid
 
@@ -390,13 +392,25 @@ LIBRARY_ORDER = "order by e.created_at desc,c.intended_emotion,c.take_no"
 LIBRARY_QUERY = LIBRARY_SELECT + "where not e.is_mock " + LIBRARY_ORDER
 
 
+def batch_clips(experiment_ids: list[str]):
+    """Load one generation plan in one query, preserving speaker or script order."""
+    if not experiment_ids:
+        return []
+    placeholders = ",".join("?" for _ in experiment_ids)
+    rows = store.rows(
+        LIBRARY_SELECT
+        + f"where not e.is_mock and e.id in ({placeholders}) "
+        + LIBRARY_ORDER,
+        *experiment_ids,
+    )
+    order = {eid: index for index, eid in enumerate(experiment_ids)}
+    rows.sort(key=lambda row: order[row["experiment_id"]])
+    return library_rows(rows)
+
+
 def library(eid=None):
     if eid:
-        return library_rows(
-            store.rows(
-                LIBRARY_SELECT + "where not e.is_mock and e.id=? " + LIBRARY_ORDER, eid
-            )
-        )
+        return batch_clips([eid])
     return library_rows(store.rows(LIBRARY_QUERY))
 
 

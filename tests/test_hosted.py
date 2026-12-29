@@ -1,14 +1,35 @@
-"""Disposable PostgreSQL only. No access to project credentials."""
+"""Hosted packaging and database grants. Never access project credentials."""
 
 import os
+import re
 from pathlib import Path
 
 import pytest
 
+from hosted.package import package
+
+
+def test_standalone_studio_assets(tmp_path):
+    output = tmp_path / "hosted"
+    package(output)
+    static = output / "app/static"
+    for name in ("studio.html", "explore.html"):
+        html = (static / name).read_text(encoding="utf-8")
+        assets = re.findall(r'(?:src|href)="/static/([^"]+)"', html)
+        assert assets
+        for asset in assets:
+            assert (static / asset).is_file(), f"{name} references missing {asset}"
+    assert not (static / "lab.js").exists()
+    assert not (static / "index.html").exists()
+    assert not (output / "app/main.py").exists()
+    assert not list(output.rglob(".env*"))
+    assert not list(output.rglob("*.wav"))
+
 
 @pytest.mark.skipif(os.getenv("TEST_TEMP_PG") != "1", reason="Needs local PostgreSQL")
 def test_hosted_grants(tmp_path):
-    import pgserver, psycopg
+    import pgserver
+    import psycopg
 
     server = pgserver.get_server(tmp_path / "hosted")
     with psycopg.connect(server.get_uri(), autocommit=True) as db:

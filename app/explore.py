@@ -5,10 +5,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
 
-from app import research, store
-from app.evidence import digest
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
+
+from app import research, store
+from app.evidence import digest
 
 router = APIRouter()
 HOST = "bhaavcheck-studio.vercel.app"
@@ -51,7 +52,9 @@ def project_counts(rows):
     seen = set()
     for row in rows:
         lang, target = row["lang"], row["target"]
-        if lang not in LANGUAGES or row["admission"] != int(lang in research.SELF_REPORT_LANGUAGES):
+        if lang not in LANGUAGES or row["admission"] != int(
+            lang in research.SELF_REPORT_LANGUAGES
+        ):
             continue
         if (lang, target) in seen:
             raise ValueError("Unexpected duplicate group")
@@ -70,16 +73,24 @@ def project_counts(rows):
         if target not in EMOTIONS:
             raise ValueError("Unknown target")
         supported = votes >= 10 and sessions >= 5
-        results.append(dict(
-            lang=lang, target=target, sessions=sessions, votes=votes,
-            recognized=cells[target], breakdown=cells,
-            research_ready=supported and row["matched_sessions"] >= 5 and row["other_sessions"] >= 5,
-        ))
-    results.sort(key=lambda r: (r["lang"],r["target"]))
+        results.append(
+            dict(
+                lang=lang,
+                target=target,
+                sessions=sessions,
+                votes=votes,
+                recognized=cells[target],
+                breakdown=cells,
+                research_ready=supported
+                and row["matched_sessions"] >= 5
+                and row["other_sessions"] >= 5,
+            )
+        )
+    results.sort(key=lambda r: (r["lang"], r["target"]))
     return dict(
         languages=LANGUAGES,
-        progress=dict(captured=captured,rows=list(totals.values())),
-        results=dict(captured=captured,rows=results),
+        progress=dict(captured=captured, rows=list(totals.values())),
+        results=dict(captured=captured, rows=results),
         snapshot=digest(results),
     )
 

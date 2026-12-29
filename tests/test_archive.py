@@ -1,8 +1,10 @@
 """All archive and review metadata in this test belongs to a temporary Studio."""
 
 import json
+
 from app import archive, store
-from test_studio import API, client, owner
+
+API = "/api/admin/"
 
 
 def test_private_archive(owner, tmp_path, monkeypatch):
@@ -60,8 +62,9 @@ def test_archive_owner_required(client):
 
 
 def test_navigation_cache_and_invalidation(monkeypatch):
-    from app import admin
     from unittest.mock import Mock
+
+    from app import admin
 
     load = Mock(return_value={"clips": []})
     monkeypatch.setattr(store, "REMOTE", True)
@@ -76,7 +79,7 @@ def test_navigation_cache_and_invalidation(monkeypatch):
         admin.invalidate_library()
         admin.library_response(recent=True)
         assert load.call_count == 3
-        load.side_effect = lambda: (admin.invalidate_library() or {"clips": []})
+        load.side_effect = lambda: admin.invalidate_library() or {"clips": []}
         admin.library_response(recent=False)
         admin.library_response(recent=True)
         assert load.call_count == 5

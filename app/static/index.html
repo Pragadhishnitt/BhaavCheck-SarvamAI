@@ -1,25 +1,76 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="/static/icon.svg">
-<title>BhaavCheck · Listening lab</title>
-<link rel="stylesheet" href="/static/style.css">
-<header><div class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#f25927"/><path d="M8 16v4m5-9v15m5-19v22m5-17v12m5-9v6" stroke="white" stroke-width="2.8" stroke-linecap="round"/></svg>BhaavCheck</div><a href="/admin">Studio ↗</a><span id="badge">Local lab</span></header>
-<main>
-<div class="eyebrow">LISTENING LAB <b>/</b> TAMIL <b>·</b> <span lang="ta">தமிழ்</span></div>
-<h1>One sentence.<br><em>Three performances.</em></h1>
-<p id="intro">Listen for the emotion in each take. Do they feel the same?</p>
-<section aria-label="Performances">
-<div class="bar"><strong id="label">Blind playback</strong><span id="count" aria-live="polite"></span></div>
-<div id="players"></div>
-<div class="actions"><small id="hint" role="status">Loading audio…</small><button id="reveal" disabled>Reveal experiment <span>↗</span></button></div>
-</section>
-<section id="details" hidden tabindex="-1"><div class="eyebrow">EXPERIMENT DETAILS</div><h2 lang="ta"></h2><p></p><div id="records"></div></section>
-<footer><span id="source">AI-generated audio</span><span>Private · Local only</span></footer>
-</main>
-<template id="row">
-<div class="row"><strong></strong><button class="play">▶</button><div class="track"><canvas></canvas><input type="range" min="0" step=".01" value="0"></div><time></time><span class="check"></span></div>
-</template>
-<script src="/static/lab.js"></script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <link rel="icon" href="/static/icon.svg" />
+  <title>BhaavCheck · Listening lab</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <header>
+    <div class="brand">
+      <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="11" fill="#f25927" />
+        <path
+          d="M8 16v4m5-9v15m5-19v22m5-17v12m5-9v6"
+          stroke="white"
+          stroke-width="2.8"
+          stroke-linecap="round"
+        />
+      </svg>
+      BhaavCheck
+    </div>
+    <a href="/admin">Studio ↗</a>
+    <span id="badge">Local lab</span>
+  </header>
+  <main>
+    <div class="eyebrow">
+      LISTENING LAB
+      <b>/</b>
+      TAMIL
+      <b>·</b>
+      <span lang="ta">தமிழ்</span>
+    </div>
+    <h1>
+      One sentence.
+      <br />
+      <em>Three performances.</em>
+    </h1>
+    <p id="intro">Listen for the emotion in each take. Do they feel the same?</p>
+    <section aria-label="Performances">
+      <div class="bar">
+        <strong id="label">Blind playback</strong>
+        <span id="count" aria-live="polite"></span>
+      </div>
+      <div id="players"></div>
+      <div class="actions">
+        <small id="hint" role="status">Loading audio…</small>
+        <button id="reveal" disabled>
+          Reveal experiment
+          <span>↗</span>
+        </button>
+      </div>
+    </section>
+    <section id="details" hidden tabindex="-1">
+      <div class="eyebrow">EXPERIMENT DETAILS</div>
+      <h2 lang="ta"></h2>
+      <p></p>
+      <div id="records"></div>
+    </section>
+    <footer>
+      <span id="source">AI-generated audio</span>
+      <span>Private · Local only</span>
+    </footer>
+  </main>
+  <template id="row">
+    <div class="row">
+      <strong></strong>
+      <button class="play">▶</button>
+      <div class="track">
+        <canvas></canvas>
+        <input type="range" min="0" step=".01" value="0" />
+      </div>
+      <time></time>
+      <span class="check"></span>
+    </div>
+  </template>
+  <script src="/static/lab.js"></script>
 </html>

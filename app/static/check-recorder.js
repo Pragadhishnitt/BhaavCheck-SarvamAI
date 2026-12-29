@@ -29,13 +29,15 @@ const checkRecorder = (() => {
       const value = Math.max(-1, Math.min(1, samples[i]))
       view.setInt16(44 + 2 * i, Math.round(value * (value < 0 ? 32768 : 32767)), true)
     }
-    return new Blob([bytes], {type:'audio/wav'})
+    return new Blob([bytes], { type: 'audio/wav' })
   }
 
   function micError(error) {
-    if (error.name === 'NotAllowedError') return 'Microphone blocked. Allow it in this site’s permissions or choose a WAV.'
+    if (error.name === 'NotAllowedError')
+      return 'Microphone blocked. Allow it in this site’s permissions or choose a WAV.'
     if (error.name === 'NotFoundError') return 'Connect a microphone or choose a WAV.'
-    if (error.name === 'NotReadableError') return 'Microphone busy. Close other recording apps and retry.'
+    if (error.name === 'NotReadableError')
+      return 'Microphone busy. Close other recording apps and retry.'
     return 'Could not start the microphone. Retry or choose a WAV.'
   }
 
@@ -49,9 +51,13 @@ const checkRecorder = (() => {
     file.accept = '.wav,audio/wav'
     file.hidden = true
     const choose = button('Choose WAV', () => file.click(), 'link chooseWav')
-    const remove = button('Remove', () => {
-      if (confirm('Remove this recording from '+label+'?')) replace(null)
-    }, 'link')
+    const remove = button(
+      'Remove',
+      () => {
+        if (confirm('Remove this recording from ' + label + '?')) replace(null)
+      },
+      'link',
+    )
     const preview = node('audio')
     preview.controls = true
     preview.preload = 'metadata'
@@ -65,26 +71,41 @@ const checkRecorder = (() => {
     const bar = node('div', '', 'tools')
     const info = node('div', '', 'tools')
     bar.append(record, cancel, meter, timer, choose, file)
-    const next = button('Next line →', () => {
-      const target = card.nextElementSibling
-      if (!target) return
-      card.open = false
-      target.open = true
-      target.scrollIntoView({block:'start'})
-      target.querySelector('summary').focus({preventScroll:true})
-    }, 'nextLine')
+    const next = button(
+      'Next line →',
+      () => {
+        const target = card.nextElementSibling
+        if (!target) return
+        card.open = false
+        target.open = true
+        target.scrollIntoView({ block: 'start' })
+        target.querySelector('summary').focus({ preventScroll: true })
+      },
+      'nextLine',
+    )
     info.append(download, remove, next)
     root.append(bar, status, preview, info)
     let clip = null
     let url = ''
-    const supported = window.isSecureContext && navigator.mediaDevices?.getUserMedia &&
-      window.AudioContext && window.AudioWorkletNode
-    if (!supported) status.textContent = 'Open Studio on localhost in a browser with microphone support, or choose a WAV.'
+    const supported =
+      window.isSecureContext &&
+      navigator.mediaDevices?.getUserMedia &&
+      window.AudioContext &&
+      window.AudioWorkletNode
+    if (!supported)
+      status.textContent =
+        'Open Studio on localhost in a browser with microphone support, or choose a WAV.'
 
     function setMode(mode) {
       const busy = mode !== 'idle'
       root.classList.toggle('capturing', busy)
-      record.textContent = busy ? (mode === 'live' ? 'Stop' : 'Starting…') : clip ? 'Retake' : 'Record'
+      record.textContent = busy
+        ? mode === 'live'
+          ? 'Stop'
+          : 'Starting…'
+        : clip
+          ? 'Retake'
+          : 'Record'
       record.disabled = !supported || mode === 'pending'
       record.setAttribute('aria-label', record.textContent + ' ' + label)
       cancel.hidden = !busy
@@ -127,15 +148,16 @@ const checkRecorder = (() => {
         status.textContent = 'This file is not a WAV. Check its format or record a new take.'
         return
       }
-      replace(new File([next], next.name, {type:'audio/wav'}))
+      replace(new File([next], next.name, { type: 'audio/wav' }))
     }
     preview.onplay = () => {
       if (current) return preview.pause()
-      stop()
+      stopPlayback(preview)
       active = preview
     }
     preview.onerror = () => {
-      if (preview.getAttribute('src')) status.textContent = 'Preview unavailable. Record again or choose another WAV.'
+      if (preview.getAttribute('src'))
+        status.textContent = 'Preview unavailable. Record again or choose another WAV.'
     }
 
     function end(note = '') {
@@ -143,7 +165,7 @@ const checkRecorder = (() => {
       const session = current
       current = null
       clearTimeout(session.timeout)
-      session.stream?.getTracks().forEach(track => track.stop())
+      session.stream?.getTracks().forEach((track) => track.stop())
       session.worklet?.port.close()
       session.worklet?.disconnect()
       session.source?.disconnect()
@@ -151,7 +173,7 @@ const checkRecorder = (() => {
       setMode('idle')
       status.textContent = note
       for (const el of session.locked) el.inert = false
-      describeRound(checked($('#releaseItems')).length)
+      rounds.describeRound(checked($('#releaseItems')).length)
     }
     async function startRecording() {
       if (current) {
@@ -162,9 +184,11 @@ const checkRecorder = (() => {
         current.timeout = setTimeout(() => end('Recording interrupted. Please try again.'), 1500)
         return
       }
-      stop()
-      const locked = Array.from(document.querySelectorAll('.checkRecorder')).filter(el => el !== root)
-      const session = {card, end, locked}
+      stopPlayback()
+      const locked = Array.from(document.querySelectorAll('.checkRecorder')).filter(
+        (el) => el !== root,
+      )
+      const session = { card, end, locked }
       current = session
       setMode('pending')
       status.textContent = 'Allow microphone access to begin.'
@@ -172,15 +196,21 @@ const checkRecorder = (() => {
       locked.push($('#backupChecks'), $('#checkSheet'), $('#addQuestion'), $('#removeQuestion'))
       for (const el of locked) el.inert = true
       $('#release').disabled = true
-      session.timeout = setTimeout(() => end('Microphone unavailable. Try again or choose a WAV.'), 45000)
+      session.timeout = setTimeout(
+        () => end('Microphone unavailable. Try again or choose a WAV.'),
+        45000,
+      )
       try {
         // A 48 kHz mono take, even at 30 s, fits the 4 MB upload limit.
-        const context = session.context = new AudioContext({sampleRate:48000})
-        await Promise.all([context.resume(), context.audioWorklet.addModule('/static/check-capture.js')])
+        const context = (session.context = new AudioContext({ sampleRate: 48000 }))
+        await Promise.all([
+          context.resume(),
+          context.audioWorklet.addModule('/static/check-capture.js'),
+        ])
         if (current !== session) return
-        const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}})
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } })
         if (current !== session) {
-          stream.getTracks().forEach(track => track.stop())
+          stream.getTracks().forEach((track) => track.stop())
           return
         }
         session.stream = stream
@@ -189,14 +219,15 @@ const checkRecorder = (() => {
         }
         stream.getAudioTracks()[0].onended = interrupted
         session.source = context.createMediaStreamSource(stream)
-        const worklet = session.worklet = new AudioWorkletNode(context, 'check-capture', {
-          channelCount:1, channelCountMode:'explicit'
-        })
+        const worklet = (session.worklet = new AudioWorkletNode(context, 'check-capture', {
+          channelCount: 1,
+          channelCountMode: 'explicit',
+        }))
         worklet.onprocessorerror = interrupted
         clearTimeout(session.timeout)
         session.timeout = setTimeout(interrupted, 32000)
         let loudest = 0
-        worklet.port.onmessage = ({data}) => {
+        worklet.port.onmessage = ({ data }) => {
           if (session !== current) return
           if (!data.samples) {
             if (meter.hidden) {
@@ -211,12 +242,16 @@ const checkRecorder = (() => {
           const duration = data.samples.length / context.sampleRate
           if (duration < 0.3) return end('That was too short. Try again.')
           if (loudest < 0.0001) return end('No sound detected. Check the microphone and try again.')
-          const name = $('#releaseLang').value.slice(0,2) + '-check-' + index + '.wav'
+          const name = $('#releaseLang').value.slice(0, 2) + '-check-' + index + '.wav'
           const wav = makeWav(data.samples, context.sampleRate)
           end()
-          const note = loudest < 0.01 ? 'Very quiet. Check the volume before saving.' :
-            duration === 30 ? 'Stopped at 30 seconds. Check that the ending is complete.' : 'Ready to review.'
-          replace(new File([wav], name, {type:wav.type}), duration.toFixed(1) + ' s · ' + note)
+          const note =
+            loudest < 0.01
+              ? 'Very quiet. Check the volume before saving.'
+              : duration === 30
+                ? 'Stopped at 30 seconds. Check that the ending is complete.'
+                : 'Ready to review.'
+          replace(new File([wav], name, { type: wav.type }), duration.toFixed(1) + ' s · ' + note)
         }
         session.source.connect(worklet).connect(context.destination)
       } catch (error) {
@@ -225,28 +260,46 @@ const checkRecorder = (() => {
     }
 
     card.addEventListener('toggle', () => {
-      if (!card.open) { end('Recording cancelled.'); preview.pause() }
+      if (!card.open) {
+        end('Recording cancelled.')
+        preview.pause()
+      }
     })
     setMode('idle')
     takes.set(card, {
       replace,
-      get file() { return clip },
-      dispose() { end(); releasePreview(); clip = null }
+      get file() {
+        return clip
+      },
+      dispose() {
+        end()
+        releasePreview()
+        clip = null
+      },
     })
     return root
   }
 
   function pause() {
     current?.end('Recording cancelled. Tap Record to start again.')
-    document.querySelectorAll('.checkRecorder audio').forEach(el => el.pause())
+    document.querySelectorAll('.checkRecorder audio').forEach((el) => el.pause())
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pause()
+  })
   window.addEventListener('pagehide', pause)
   return {
-    mount, pause, makeWav,
-    get busy() { return !!current },
-    file: card => takes.get(card)?.file,
+    mount,
+    pause,
+    makeWav,
+    get busy() {
+      return !!current
+    },
+    file: (card) => takes.get(card)?.file,
     restore: (card, file) => takes.get(card).replace(file, 'Restored from draft.'),
-    dispose: card => { takes.get(card)?.dispose(); takes.delete(card) }
+    dispose: (card) => {
+      takes.get(card)?.dispose()
+      takes.delete(card)
+    },
   }
 })()

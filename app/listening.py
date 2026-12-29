@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+from collections import defaultdict
 from pathlib import Path
 from time import time
 from uuid import uuid4
@@ -18,7 +19,6 @@ from voter.ballot import (
     Question,
     english_question,
     fleurs_locale,
-    normalize_answer,
 )
 
 router = APIRouter(prefix="/listening")
@@ -130,20 +130,27 @@ def details(link, bank, answers):
 
 
 def list_banks():
-    banks = store.rows("select * from listening_banks order by created_at desc")
-    links = store.rows("select * from listening_links order by created_at desc")
-    answers = store.rows("select * from listening_answers order by position")
+    # Invitations and their answers must come from the same point in time.
+    snapshot = store.snapshot(
+        banks="select * from listening_banks order by created_at desc",
+        links="select * from listening_links order by created_at desc",
+        answers="select * from listening_answers order by position",
+    )
+    links = defaultdict(list)
+    answers = defaultdict(list)
+    for link in snapshot["links"]:
+        links[link["bank"]].append(link)
+    for answer in snapshot["answers"]:
+        answers[answer["invitation"]].append(answer)
     result = []
     seen = set()
-    for bank in banks:
+    for bank in snapshot["banks"]:
         lang = bank["language"]
         if lang in seen:
             continue
         seen.add(lang)
         history = [
-            details(l, bank, [a for a in answers if a["invitation"] == l["id"]])
-            for l in links
-            if l["bank"] == bank["id"]
+            details(link, bank, answers[link["id"]]) for link in links[bank["id"]]
         ]
         result.append(
             dict(
@@ -267,7 +274,7 @@ def approved_checks(lang, identifier):
                 question=english_question(p["question"]),
                 kind="number",
                 recording=p["recording"],
-                **k
+                **k,
             )
             for p, k in zip(
                 json.loads(bank["prompts"]), json.loads(bank["owner_keys"]), strict=True

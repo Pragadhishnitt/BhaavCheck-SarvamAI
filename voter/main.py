@@ -1,10 +1,10 @@
 """Standalone HTTPS listener service. Never mount the owner application here."""
 
 import json
-from collections import Counter
 import os
 import re
 import secrets
+from collections import Counter
 from pathlib import Path
 from time import time
 from typing import Literal
@@ -55,18 +55,38 @@ async def protect(request, call_next):
             lang = CODE_LANGUAGE.get(lang, lang)
             if lang in b.LANGUAGES:
                 if "bucket" in metrics:
-                    print(json.dumps({"event": "playback_ms", "language": lang,
-                                      "inline": "X-Ballot-State" in response.headers,
-                                      "audio": response.headers.get("content-type", "").startswith("audio/"),
-                                      "stages": {k: round(v, 1) for k, v in metrics.items()}}))
+                    print(
+                        json.dumps(
+                            {
+                                "event": "playback_ms",
+                                "language": lang,
+                                "inline": "X-Ballot-State" in response.headers,
+                                "audio": response.headers.get(
+                                    "content-type", ""
+                                ).startswith("audio/"),
+                                "stages": {k: round(v, 1) for k, v in metrics.items()},
+                            }
+                        )
+                    )
                 previous = request.headers.get("x-clip-ms", "")
-                if request.url.path in ("/api/vote", "/api/check") and response.status_code == 200 and (
-                    re.fullmatch(r"(flac|wav)(,[0-9]{1,5}){3}", previous)
+                if (
+                    request.url.path in ("/api/vote", "/api/check")
+                    and response.status_code == 200
+                    and (re.fullmatch(r"(flac|wav)(,[0-9]{1,5}){3}", previous))
                 ):
                     codec, headers, body, ready = previous.split(",")
-                    print(json.dumps({"event": "clip_client_ms", "language": lang,
-                                      "format": codec, "headers": int(headers),
-                                      "body": int(body), "ready": int(ready)}))
+                    print(
+                        json.dumps(
+                            {
+                                "event": "clip_client_ms",
+                                "language": lang,
+                                "format": codec,
+                                "headers": int(headers),
+                                "body": int(body),
+                                "ready": int(ready),
+                            }
+                        )
+                    )
     response.headers.update(
         {
             "Cache-Control": "private, no-store",
@@ -94,9 +114,17 @@ def health():
 # Stable public aliases for sharing. Only the existing release and session gates
 # authorize a round. Two-letter links and private pilot invitations remain valid.
 PUBLIC_CODES = {
-    "ta": "m7k4px", "en": "v7cs4r", "hi": "h8q5wn", "te": "b3z6vt", "ml": "p4r9gy",
-    "kn": "j6xs3f", "bn": "z2q7md", "mr": "n8vw2y", "gu": "k9fg4t",
-    "pa": "w3yx8c", "od": "d5sn6j",
+    "ta": "m7k4px",
+    "en": "v7cs4r",
+    "hi": "h8q5wn",
+    "te": "b3z6vt",
+    "ml": "p4r9gy",
+    "kn": "j6xs3f",
+    "bn": "z2q7md",
+    "mr": "n8vw2y",
+    "gu": "k9fg4t",
+    "pa": "w3yx8c",
+    "od": "d5sn6j",
 }
 CODE_LANGUAGE = {code: lang for lang, code in PUBLIC_CODES.items()}
 
@@ -114,7 +142,9 @@ def round_key(release, study):
 def public_languages(cookies=None):
     # Recheck from the same manifest, approvals and eligible pool used at join.
     # Discovery creates no listener, playback ticket or assignment.
-    if not any(os.getenv(lang.upper() + "_RELEASE") == "public" for lang in b.LANGUAGES):
+    if not any(
+        os.getenv(lang.upper() + "_RELEASE") == "public" for lang in b.LANGUAGES
+    ):
         return []
     # Share a single pool checkout across all picker entries.
     with b.transaction() as run:
@@ -135,55 +165,80 @@ def open_rounds(run, cookies):
                 cohort = round_key("public", study)
                 name_key = cookie_name(cohort)
                 sid = b.unpack(cookies.get(name_key), name_key, 86400)
-                if sid and run(
-                    "select 1 from listeners where id=? and cohort=? and completed_at is not null",
-                    sid, cohort,
-                ).fetchone():
+                if (
+                    sid
+                    and run(
+                        "select 1 from listeners where id=? and cohort=? and completed_at is not null",
+                        sid,
+                        cohort,
+                    ).fetchone()
+                ):
                     continue
         except HTTPException as exc:
             if exc.status_code != 403:
                 raise
             continue
-        result.append((PUBLIC_CODES[lang], "or" if lang == "od" else lang, name, native, study.size, study.self_reported))
+        result.append(
+            (
+                PUBLIC_CODES[lang],
+                "or" if lang == "od" else lang,
+                name,
+                native,
+                study.size,
+                study.self_reported,
+            )
+        )
     return result
+
+
+def listener_html(template: str, **fields: str) -> str:
+    """Insert trusted application labels and markup into explicit template slots."""
+    html = (UI / template).read_text(encoding="utf-8")
+    return re.sub(r"\{\{(\w+)\}\}", lambda match: fields[match[1]], html)
 
 
 @app.get("/languages")
 def language_picker(request: Request, after: str = ""):
     if request.url.hostname != os.getenv("VOTER_HOST"):
         raise HTTPException(403, CLOSED)
+    # Only published aliases can filter discovery. The session gates at join
+    # still apply even if someone edits a URL or opens a previous invitation.
+    other = after in CODE_LANGUAGE
     status = 200
+    heading = "Choose a <em>language</em>"
+    lead = (
+        "Choose a language you understand well. Self-report rounds start with your "
+        "confirmation. Other rounds start with two listening questions."
+    )
     try:
-        options = public_languages(request.cookies if after in CODE_LANGUAGE else None)
-        # A completed listener can look for a different round without resetting
-        # their existing session. This filter has no effect on authorization.
-        other = after in CODE_LANGUAGE
-        cards = "".join(
-            f'<a class="language" href="/vote?lang={code}">'
-            f'<span class="script" lang="{native_lang}">{native if name != native else "Aa"}</span>'
-            f'<span class="cardText"><b>{name}</b><small>{size} clips{" · Self-report" if self_reported else ""}</small></span>'
-            '<span class="go" aria-hidden="true">→</span></a>'
-            for code, native_lang, name, native, size, self_reported in options if code != after
-        )
-        message = (
-            'You’re all caught up. More languages will open after review. <a href="/">Back home</a>'
-            if other else "There are no open rounds right now. Please check back soon."
-        )
+        options = public_languages(request.cookies if other else None)
     except Exception:
         status = 503
-        cards = ""
-        message = "We couldn’t load the open rounds. Please try again."
-    template = (UI / "languages.html").read_text()
+        options = []
+    cards = "".join(
+        f'<a class="language" href="/vote?lang={code}">'
+        f'<span class="script" lang="{native_lang}">{native if name != native else "Aa"}</span>'
+        f'<span class="cardText"><b>{name}</b><small>{size} clips{" · Self-report" if self_reported else ""}</small></span>'
+        '<span class="go" aria-hidden="true">→</span></a>'
+        for code, native_lang, name, native, size, self_reported in options
+        if code != after
+    )
     if not cards:
-        if status == 200 and after in CODE_LANGUAGE:
-            template = template.replace("Choose a <em>language</em>", "Thanks for <em>listening!</em>").replace(
-                "Choose a language you understand well. Self-report rounds start with your confirmation. Other rounds start with two listening questions.",
-                "There are no other rounds for you right now.",
-            )
-            cards = f'<p class="empty">{message}</p>'
+        if other and status == 200:
+            heading = "Thanks for <em>listening!</em>"
+            lead = "There are no other rounds for you right now."
+            message = 'You’re all caught up. More languages will open after review. <a href="/">Back home</a>'
         else:
-            cards = f'<p class="empty">{message} <a href="/languages">Refresh</a></p>'
-    return Response(template.replace("<!-- rounds -->", cards), status, media_type="text/html")
+            lead = (
+                "We couldn’t load the open rounds. Please try again."
+                if status == 503
+                else "There are no open rounds right now. Please check back soon."
+            )
+            retry = f"/languages?after={after}" if other else "/languages"
+            message = f'<a href="{retry}">Refresh</a>'
+        cards = f'<p class="empty">{message}</p>'
+    html = listener_html("languages.html", heading=heading, lead=lead, rounds=cards)
+    return Response(html, status, media_type="text/html")
 
 
 @app.get("/vote")
@@ -195,24 +250,32 @@ def page(lang: str = ""):
         raise HTTPException(404, CLOSED)
     name, native = b.LANGUAGES[lang]
     native_lang = "or" if lang == "od" else lang
-    # Do not rewrite the first-language dropdown when localizing this round.
-    html = (
-        (UI / "index.html")
-        .read_text()
-        .replace("<body>", f'<body data-language="{lang}">')
-        .replace('<span lang="ta">தமிழ்</span>', f'<span lang="{native_lang}">{native if name != native else "Aa"}</span>')
-        .replace('Tamil · <span lang="en">English</span>', '<span lang="en">English</span>')
-        .replace("Tamil listening", name + " listening")
-        .replace("your Tamil", "your " + name)
-        .replace(">Tamil · <span", ">" + name + " · <span")
+    # Only substitute explicit round fields. First-language choices stay unchanged.
+    script = f'<span lang="{native_lang}">{native}</span>'
+    html = listener_html(
+        "index.html",
+        language=lang,
+        code=PUBLIC_CODES[lang],
+        name=name,
+        script=script if native != name else "Aa",
+        round_label=f"{name} · {script}" if native != name else name,
     )
-    html = html.replace('id="anotherLanguage" href="/languages"', f'id="anotherLanguage" href="/languages?after={PUBLIC_CODES[lang]}"')
     return Response(html, media_type="text/html")
 
 
 @app.get("/listen/{asset}")
-def asset(asset: Literal["vote.js", "vote.css", "icon.svg", "languages.js",
-                         "home.css", "home.js", "listener.svg"]):
+def asset(
+    asset: Literal[
+        "vote.js",
+        "vote.css",
+        "icon.svg",
+        "languages.js",
+        "invitation.js",
+        "home.css",
+        "home.js",
+        "listener.svg",
+    ],
+):
     return FileResponse(UI / asset)
 
 
@@ -233,7 +296,9 @@ def context(request: Request, lang: str = "ta"):
     # An invited test uses a separate cookie and cohort, even during a public pause.
     if release == "pilot" or (invitation and (study._managed or b.owner_round(study))):
         key = os.getenv(f"{lang.upper()}_PILOT_KEY", "")
-        if len(key) < 24 or not secrets.compare_digest(invitation.encode(), key.encode()):
+        if len(key) < 24 or not secrets.compare_digest(
+            invitation.encode(), key.encode()
+        ):
             raise HTTPException(403, CLOSED)
         release = "pilot"
     elif paused:
@@ -253,7 +318,9 @@ def candidates(run, study, sid, cohort, *, only=None, rank=True):
     # Only completed, cleared responses influence exposure. Pilot and public are separate.
     # A private dry run can use reviewed direct entries without asserting native
     # approval. Only the server creates the cohort after checking the pilot key.
-    private = cohort.startswith("pilot-study-") and not study.scene and not study._managed
+    private = (
+        cohort.startswith("pilot-study-") and not study.scene and not study._managed
+    )
     owner = b.owner_round(study)
     if only is not None and only not in study.clips:
         return []
@@ -261,9 +328,13 @@ def candidates(run, study, sid, cohort, *, only=None, rank=True):
     marks = ",".join("?" for _ in ids)
     # Checking access or availability does not require exposure counts or a shuffle.
     rank = rank and only is None
-    exposure = """(select count(*) from votes v join listeners l on l.id=v.listener_id
+    exposure = (
+        """(select count(*) from votes v join listeners l on l.id=v.listener_id
          where v.clip_id=c.id and l.cohort=? and l.quality_status='cleared'
-         and l.passed_check=? and l.completed_at is not null)""" if rank else "0"
+         and l.passed_check=? and l.completed_at is not null)"""
+        if rank
+        else "0"
+    )
     order = "order by n,random()" if rank else ""
     return run(
         f"""select c.id,c.intended_emotion,e.sentence,c.duration,c.experiment_id,
@@ -370,7 +441,9 @@ def listener(run, ctx, step=None, lock=False):
         raise HTTPException(409, "This session has expired.")
     if step is not None and (step != row["step"] or row["quality_status"] != "pending"):
         raise HTTPException(409, STALE)
-    if row["current_clip"] and not candidates(run, study, sid, cohort, only=row["current_clip"]):
+    if row["current_clip"] and not candidates(
+        run, study, sid, cohort, only=row["current_clip"]
+    ):
         raise HTTPException(403, CLOSED)
     return row
 
@@ -400,13 +473,19 @@ def current_check(row, study):
 
 
 def view(run, ctx):
-    sid, cohort, study = ctx
+    sid, _, study = ctx
     row = listener(run, ctx, lock=True)
     if not row:
         available(run, ctx, rank=False)
         return dict(
-            stage="join", total=study.size, site=os.environ["TURNSTILE_SITE_KEY"],
-            **({"self_reported": b.LANGUAGES[study.language][0]} if study.self_reported else {}),
+            stage="join",
+            total=study.size,
+            site=os.environ["TURNSTILE_SITE_KEY"],
+            **(
+                {"self_reported": b.LANGUAGES[study.language][0]}
+                if study.self_reported
+                else {}
+            ),
         )
     if row["quality_status"] == "excluded":
         return dict(stage="failed")
@@ -473,7 +552,8 @@ def join(data: Join, request: Request, ctx=Depends(context)):
     b.verify(data.token)
     assigned = (
         [dict(step=uuid4().hex, self_reported=True)]
-        if study.self_reported else study.draw_checks()
+        if study.self_reported
+        else study.draw_checks()
     )
     if not study.scene:
         assigned[0]["protocol"] = 2
@@ -499,7 +579,8 @@ def join(data: Join, request: Request, ctx=Depends(context)):
         if study.self_reported:
             row = run(
                 "update listeners set current_clip=? where id=? returning *",
-                choose(run, sid, clips, diverse=True, prior=[]), sid,
+                choose(run, sid, clips, diverse=True, prior=[]),
+                sid,
             ).fetchone()
             state = step_view(row, study, sid, 1)
             identifier = row["current_clip"]
@@ -511,7 +592,7 @@ def join(data: Join, request: Request, ctx=Depends(context)):
 
 @app.get("/api/audio/{ticket}")
 def audio(ticket: str, request: Request, ctx=Depends(context)):
-    sid, cohort, study = ctx
+    sid, _, study = ctx
     pair = b.unpack(ticket, "audio", 120)
     if not pair or pair[0] != b.fingerprint(sid):
         raise HTTPException(409, STALE)
@@ -536,12 +617,16 @@ def deliver(request, ctx, step, identifier, state=None):
         # The vote is already committed. The regular ticket is still valid.
         return state
     with b.measure("encode"):
-        raw, mime = b.transport_audio(raw, request.headers.get("X-Audio-Format") == "flac")
+        raw, mime = b.transport_audio(
+            raw, request.headers.get("X-Audio-Format") == "flac"
+        )
     with b.measure("delivery"), b.transaction() as run:
         listener(run, ctx, step, lock=True)
         run(
             "update listeners set delivered_at=coalesce(delivered_at,?), duration=? where id=?",
-            time(), duration, sid,
+            time(),
+            duration,
+            sid,
         )
     headers = {"X-Ballot-State": json.dumps(state)} if state else {}
     return Response(raw, media_type=mime, headers=headers)
@@ -590,22 +675,24 @@ def save_step(run, data, ctx, request):
     early_vote = whole_clip and isinstance(data, Vote)
     duration = row["duration"]
     if (
-        row["delivered_at"] is None or not duration
-        or now - row["delivered_at"] < (
-            vote_wait(duration) if early_vote else duration * 0.95
-        )
+        row["delivered_at"] is None
+        or not duration
+        or now - row["delivered_at"]
+        < (vote_wait(duration) if early_vote else duration * 0.95)
     ):
         run("update listeners set early_attempts=early_attempts+1 where id=?", sid)
-        detail = "Listen a little longer before submitting." if early_vote else "Listen to the full recording first."
+        detail = (
+            "Listen a little longer before submitting."
+            if early_vote
+            else "Listen to the full recording first."
+        )
         return JSONResponse({"detail": detail}, 425)
     if isinstance(data, Check):
         index, item, assigned = current_check(row, study)
         try:
             response = b.normalize_answer(data.response, item.kind)
         except ValueError:
-            raise HTTPException(
-                422, "Check the answer format and try again."
-            ) from None
+            raise HTTPException(422, "Check the answer format and try again.") from None
         missed = row["reason"] == "comprehension" or response != item.answer
         if index + 1 < len(assigned):
             # Rotate the ticket even on a miss. Never reveal which question failed.
@@ -658,9 +745,13 @@ def save_step(run, data, ctx, request):
         delivered_at=null,duration=null where id=? returning *""",
         not study.self_reported,
         choose(
-            run, sid, clips,
-            diverse=not study.scene and (whole_clip or study.language in ("te", "ml", "kn")),
-            avoid_takes=whole_clip, prior=prior,
+            run,
+            sid,
+            clips,
+            diverse=not study.scene
+            and (whole_clip or study.language in ("te", "ml", "kn")),
+            avoid_takes=whole_clip,
+            prior=prior,
         ),
         uuid4().hex,
         sid,
@@ -697,8 +788,9 @@ def review_script():
 @app.post("/api/review")
 def gateway(request: Request, body: dict):
     import hashlib
-    import httpx
     import re
+
+    import httpx
 
     binding = os.getenv("REVIEW_URL")
     key = os.getenv("VOTER_SECRET", "")
@@ -745,8 +837,9 @@ def listening_script():
 def listening_gateway(request: Request, body: dict):
     """Only this gateway can acknowledge delivery after the signed object is read."""
     import hashlib
-    import httpx
     import re
+
+    import httpx
 
     binding = os.getenv("REVIEW_URL")
     key = os.getenv("VOTER_SECRET", "")

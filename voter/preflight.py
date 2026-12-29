@@ -1,6 +1,7 @@
 """Private, read-only launch checks. Run from the repository root with python -m voter.preflight."""
 
 import sys
+
 from . import ballot
 from .main import candidates
 

@@ -1,12 +1,56 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow">
-<title>BhaavCheck · Native review</title><link rel="stylesheet" href="/listen/vote.css"><script defer src="/listen/languages.js"></script><script defer src="/listen-review.js"></script></head>
-<body><header><img src="/listen/icon.svg" alt="" width="32">BhaavCheck</header><main>
-<div id="position" class="eyebrow">Invited reviewer</div>
-<h1>Language review</h1><p role="status" id="intro">Checking your invitation…</p>
-<details id="copyCheck" hidden><summary>Check the listener instructions and labels</summary><p></p></details><form hidden><p id="reference"></p><h2></h2><audio controls controlslist="nodownload" preload="auto"></audio>
-<label>Notes<textarea maxlength="600" rows="3" placeholder="Describe any issue and where you heard it."></textarea></label>
-<label class="line"><input required type="checkbox">I’m fluent in this language and checked this item.</label>
-<button value="approved">Approve</button><button class="revise" value="revise">Needs a change</button>
-</form><p id="notice" role="alert" hidden></p>
-</main></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>BhaavCheck · Native review</title>
+    <link rel="icon" href="/listen/icon.svg" />
+    <link rel="stylesheet" href="/listen/vote.css" />
+    <script defer src="/listen/invitation.js"></script>
+    <script defer src="/listen/languages.js"></script>
+    <script defer src="/listen-review.js"></script>
+  </head>
+  <body class="nativeReview">
+    <header>
+      <img src="/listen/icon.svg" alt="" width="32" height="32" />
+      BhaavCheck
+      <small>Private review</small>
+    </header>
+    <main>
+      <div id="position" class="eyebrow">Invited reviewer</div>
+      <h1>Language review</h1>
+      <p role="status" id="intro">Checking your invitation…</p>
+      <details id="copyCheck" hidden>
+        <summary>Check the listener instructions and labels</summary>
+        <p></p>
+      </details>
+      <form hidden>
+        <p id="reference"></p>
+        <h2></h2>
+        <audio
+          controls
+          controlslist="nodownload"
+          aria-label="Review recording"
+          preload="auto"
+        ></audio>
+        <label>
+          Notes
+          <textarea
+            maxlength="600"
+            rows="3"
+            placeholder="Describe any issue and where you heard it."
+          ></textarea>
+        </label>
+        <label class="line">
+          <input required type="checkbox" />
+          I’m fluent in this language and checked this item.
+        </label>
+        <button value="approved">Approve</button>
+        <button class="revise" value="revise">Needs a change</button>
+      </form>
+      <p id="notice" role="alert" hidden></p>
+      <button type="button" id="retry" hidden>Try again</button>
+    </main>
+  </body>
+</html>

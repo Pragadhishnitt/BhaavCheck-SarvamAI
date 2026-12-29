@@ -2,10 +2,12 @@
 
 import base64
 import io
-import wave
 import struct
+import wave
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
+
 from app import lab, preparation
 
 router = APIRouter()

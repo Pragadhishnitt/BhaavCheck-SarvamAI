@@ -1,17 +1,40 @@
 """Launch a one-use loopback server with disposable SQLite and Playwright's microphone."""
 
-import os, secrets, socket, subprocess, sys, tempfile, threading, time
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import NAMESPACE_URL, uuid5
+
 import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app import store, lab, studio, dictate
-from app.main import app
+# The app reads its session key and storage settings at import time.
+os.environ.update(
+    PYTHON_DOTENV_DISABLED="1",
+    SESSION_SECRET=secrets.token_urlsafe(32),
+    STUDIO_BACKEND="local",
+    STUDIO_HOSTED="false",
+    COOKIE_SECURE="false",
+    BHAAVCHECK_VOICE_FILE=os.devnull,
+    STUDIO_EXTRA_VOICES="second_ta_voice",
+)
 from test_evidence import events
-from types import SimpleNamespace
+
+from app import dictate, lab, store, studio
+from app.main import app
 
 
 def seed():
+    audio = lab.placeholder(0)
+    duration = lab.inspect_audio(audio)
+    ready = {}
     with store.connection() as db:
         for n in range(24):
             db.execute(
@@ -21,15 +44,18 @@ def seed():
                 (f"private-{n}", str(n), str(n)),
             )
         for row in events():
-            k, t = row["clip_id"], row["intended_emotion"]
+            k = uuid5(NAMESPACE_URL, "fixture/" + row["clip_id"]).hex
+            t = row["intended_emotion"]
+            if k not in ready:
+                ready[k] = store.put(k, audio)
             db.execute(
                 """insert or ignore into experiments values(?,'2026-01-01','சோதனை','ta-IN',?,'[]',2,0,'studio')""",
                 (t, studio.voices("ta-IN")[0]),
             )
             db.execute(
-                """insert or ignore into clips(id,experiment_id,intended_emotion,take_no,tagged_text,char_count,model,sdk_version,status,active,duration)
-               values(?,?,?,?,'x',1,'test','0','ready',1,1)""",
-                (k, t, t, row["take_no"]),
+                """insert or ignore into clips(id,experiment_id,intended_emotion,take_no,tagged_text,char_count,model,sdk_version,status,active,duration,audio_path)
+               values(?,?,?,?,'x',1,'test','0','ready',1,?,?)""",
+                (k, t, t, row["take_no"], duration, ready[k]),
             )
             db.execute(
                 "insert or ignore into clip_reviews values(?,'[]','',1,'0')", (k,)
@@ -52,17 +78,23 @@ def run():
             MOCK_SARVAM="false",
             SARVAM_API_KEY="test",
             STUDIO_LIVE_TTS="false",
+            STUDIO_LIVE_STT="false",
             STUDIO_LIVE_CHAT="false",
+            STUDIO_LIVE_PRISM="false",
+            STUDIO_LIVE_MAYURA="true",  # Exercise the cost dialog before cancelling.
             STUDIO_LIVE_DICTATE="true",
         )
         lab.SarvamAI = None
 
         def call(product, target, invoke):
             assert product == "DICTATE"
+
             def transcribe(**params):
                 if target == "review":
                     return SimpleNamespace(
-                        text="Edited test note", transcript="raw test note", degraded=None
+                        text="Edited test note",
+                        transcript="raw test note",
+                        degraded=None,
                     )
                 assert target == "wording" and params["mode"] == "transcribe"
                 return SimpleNamespace(
@@ -72,7 +104,9 @@ def run():
                     degraded=None,
                 )
 
-            return invoke(SimpleNamespace(dictate=SimpleNamespace(transcribe=transcribe)))
+            return invoke(
+                SimpleNamespace(dictate=SimpleNamespace(transcribe=transcribe))
+            )
 
         dictate.preparation.call = call
         seed()

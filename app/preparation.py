@@ -3,13 +3,13 @@
 import base64
 import hashlib
 import io
-import wave
 import json
 import os
 import re
 import secrets
-import unicodedata
 import time
+import unicodedata
+import wave
 from typing import Literal
 from uuid import uuid4
 
@@ -193,7 +193,9 @@ class Targets(BaseModel):
 def plan(group, langs):
     require(
         len(set(langs)) == len(langs)
-        and all(x in lab.LANGUAGES and x not in (group["language"], "en-IN") for x in langs)
+        and all(
+            x in lab.LANGUAGES and x not in (group["language"], "en-IN") for x in langs
+        )
     )
     existing = {
         r["language"]: r
@@ -335,7 +337,7 @@ def cue(data: Cue):
     try:
         text = lab.prompt(data.sentence, "neutral", data.language)[0]
     except ValueError as exc:
-        raise HTTPException(422, str(exc))
+        raise HTTPException(422, str(exc)) from exc
     cached = store.rows(
         "select * from text_cues where language=? and sentence=?", data.language, text
     )
@@ -441,7 +443,7 @@ def release_summaries(*, include_private=False, rows=None):
     summaries = []
     from voter.main import PUBLIC_CODES
 
-    for row in (store.rows(RELEASES_SQL) if rows is None else rows):
+    for row in store.rows(RELEASES_SQL) if rows is None else rows:
         raw = row.pop("manifest")
         digest = row.pop("round_digest")
         if not digest:
@@ -452,7 +454,9 @@ def release_summaries(*, include_private=False, rows=None):
             if digest:
                 if study.language != row["language"] or digest != round_digest(study):
                     raise ValueError("Unexpected round")
-                row["public_url"] = f"https://{voter_host()}/vote?lang={PUBLIC_CODES[study.language]}"
+                row["public_url"] = (
+                    f"https://{voter_host()}/vote?lang={PUBLIC_CODES[study.language]}"
+                )
                 row["paused"] = bool(row["paused"])
             if digest or owner_round(study):
                 row["owner_clips"] = study.clips
@@ -494,6 +498,7 @@ def change_availability(language: str, data: Availability):
     from voter.main import candidates
 
     with store.connection() as db:
+
         def run(sql, *args):
             return store.execute(db, sql, *args)
 
@@ -512,13 +517,23 @@ def change_availability(language: str, data: Availability):
             raise HTTPException(409, "Check the published selection.")
         if not data.paused:
             rows = candidates(run, study, "", "")
-            if (not (study.human_reviewed or study.self_reported) or len(rows) < study.size
-                    or len({r["intended_emotion"] for r in rows}) < 2):
-                raise HTTPException(409, "Review the eligible recordings before resuming.")
+            if (
+                not (study.human_reviewed or study.self_reported)
+                or len(rows) < study.size
+                or len({r["intended_emotion"] for r in rows}) < 2
+            ):
+                raise HTTPException(
+                    409, "Review the eligible recordings before resuming."
+                )
         changed = run(
             """update study_publications set paused=?,version=version+1,updated_at=?
             where language=? and version=? and round_digest=? and paused<>?""",
-            data.paused, studio.now(), language, data.version, row["round_digest"], data.paused,
+            data.paused,
+            studio.now(),
+            language,
+            data.version,
+            row["round_digest"],
+            data.paused,
         )
         if changed.rowcount != 1:
             raise HTTPException(409, "The round changed. Refresh before trying again.")
@@ -561,7 +576,8 @@ def phone_pilot(language: str):
     except ValueError:
         raise HTTPException(409, "Check this language’s saved round.") from None
     require(
-        study.language == language and (study.human_reviewed or study.self_reported)
+        study.language == language
+        and (study.human_reviewed or study.self_reported)
         and len(study.clips) >= study.size,
         "Check this language’s saved round.",
     )
@@ -596,21 +612,29 @@ def studio_drafts(*, pending_only=False, rows=None):
         rows = store.rows(drafts_sql(pending_only=pending_only))
     for row in rows:
         row["pending_creation"] = bool(
-            row["english_reviewed"] and row["back_translation"].strip() and not row["has_batch"]
+            row["english_reviewed"]
+            and row["back_translation"].strip()
+            and not row["has_batch"]
         )
     if pending_only:
         rows = [r for r in rows if r["pending_creation"]]
     return json.loads(studio.clean(json.dumps(rows, ensure_ascii=False)))
 
 
+def enabled_tools() -> list[str]:
+    return [name for name in ("MAYURA", "PRISM", "CHAT") if studio.enabled(name)]
+
+
 @router.get("/preparation")
 def preparation():
-    batches=store.snapshot(
+    batches = store.snapshot(
         sources="select * from study_sources order by created_at desc",
         drafts=drafts_sql(),
         invites="select * from review_invites order by created_at desc",
         items="select * from review_items order by decided_at desc",
-        releases=RELEASES_SQL, pilots=PILOT_SQL)
+        releases=RELEASES_SQL,
+        pilots=PILOT_SQL,
+    )
     return json.loads(
         studio.clean(
             json.dumps(
@@ -619,13 +643,13 @@ def preparation():
                     drafts=studio_drafts(rows=batches["drafts"]),
                     invites=batches["invites"],
                     items=batches["items"],
-                    releases=release_summaries(include_private=True,rows=batches["releases"]),
+                    releases=release_summaries(
+                        include_private=True, rows=batches["releases"]
+                    ),
                     self_report_languages=sorted(SELF_REPORT_LANGUAGES),
                     pilots=[lang for lang in LANGUAGES if pilot_key(lang)],
                     pilot_counts=batches["pilots"],
-                    enabled=[
-                        k for k in ("MAYURA", "PRISM", "CHAT") if studio.enabled(k)
-                    ],
+                    enabled=enabled_tools(),
                 ),
                 ensure_ascii=False,
             )
@@ -660,8 +684,11 @@ class Manifest(BaseModel, extra="forbid"):
 def prepare_checks(data):
     if data.self_reported:
         require(
-            data.language in SELF_REPORT_LANGUAGES and not data.human_reviewed
-            and not data.scene and not data.listening_id and data.checks is None
+            data.language in SELF_REPORT_LANGUAGES
+            and not data.human_reviewed
+            and not data.scene
+            and not data.listening_id
+            and data.checks is None
             and not data.reuse_checks,
             "Self-reported studies cannot use listening checks or scenes.",
         )
@@ -723,7 +750,9 @@ def prepare_checks(data):
 def prepare(data: Manifest):
     require(store.REMOTE and data.language in LANGUAGES)
     if store.rows("select 1 from study_publications where language=?", data.language):
-        raise HTTPException(409, "The published selection is locked, including while paused.")
+        raise HTTPException(
+            409, "The published selection is locked, including while paused."
+        )
     try:
         checks, uploads = prepare_checks(data)
         study = Study(
@@ -750,7 +779,10 @@ def prepare(data: Manifest):
         raise HTTPException(409, "The approved public round is locked.")
     with store.connection() as db:
         rows = candidates(
-            lambda sql, *args: store.execute(db, sql, *args), study, "", "pilot-study-preparation"
+            lambda sql, *args: store.execute(db, sql, *args),
+            study,
+            "",
+            "pilot-study-preparation",
         )
         require(
             len(rows) == len(data.ids)

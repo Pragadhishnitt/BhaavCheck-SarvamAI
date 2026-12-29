@@ -3,8 +3,10 @@
 import hashlib
 import os
 from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
+
 import dashboard.app as dashboard
 
 
@@ -42,7 +44,9 @@ def test_public_results_are_explicit_and_exclude_private_history(monkeypatch):
     monkeypatch.setenv("DASHBOARD_MODE", "public_results")
     monkeypatch.delenv("JUDGE_INVITE_HASHES", raising=False)
     monkeypatch.setenv("APPROVED_RESULTS", "never read private exports")
-    row = dict(lang="ta", target="sad", sessions=10, votes=10, recognized=5, breakdown=None)
+    row = dict(
+        lang="ta", target="sad", sessions=10, votes=10, recognized=5, breakdown=None
+    )
 
     def query(mode):
         assert mode == "judge"
@@ -64,7 +68,8 @@ def test_public_results_are_explicit_and_exclude_private_history(monkeypatch):
     os.getenv("TEST_TEMP_PG") != "1", reason="Requires temporary PostgreSQL"
 )
 def test_dashboard_sql(tmp_path):
-    import pgserver, psycopg
+    import pgserver
+    import psycopg
     from psycopg.rows import dict_row
 
     server = pgserver.get_server(tmp_path / "report")

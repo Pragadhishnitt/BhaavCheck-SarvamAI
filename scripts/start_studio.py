@@ -1,13 +1,13 @@
 """One-command local bootstrap. Never overwrite an existing setup or start a public server."""
 
 import argparse
-from hashlib import sha256
 import os
-from pathlib import Path
 import secrets
 import subprocess
 import sys
 import venv
+from hashlib import sha256
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 

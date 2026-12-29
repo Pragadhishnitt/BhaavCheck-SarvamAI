@@ -1,12 +1,18 @@
 """Standalone aggregate dashboard. No dependency on Studio or voter configuration."""
 
+import hashlib
+import json
+import os
+import secrets
+import threading
+import time
 from datetime import datetime, timezone
-import hashlib, json, os, secrets, threading, time
 from pathlib import Path
+
+import psycopg
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-import psycopg
 from psycopg.rows import dict_row
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -111,7 +117,7 @@ def approved():
             raise ValueError
         row = next(r for r in x["matrix"] if r["target"] == x["target"])
         n, s, c = row["votes"], row["sessions"], row.get("confused")
-        if not all(type(i) == int for i in (n, s, c)) or not (
+        if not all(type(i) is int for i in (n, s, c)) or not (
             5 <= s <= n and 5 <= c <= n - 5
         ):
             raise ValueError
@@ -157,7 +163,14 @@ def read(authorization: str = Header(default="")):
             rows = query("judge" if mode == "public_results" else mode)
             if mode == "public_results":
                 # Public reporting uses the same suppressed groups, never private exports.
-                fields = ("lang", "target", "sessions", "votes", "recognized", "breakdown")
+                fields = (
+                    "lang",
+                    "target",
+                    "sessions",
+                    "votes",
+                    "recognized",
+                    "breakdown",
+                )
                 rows = [{k: row[k] for k in fields} for row in rows]
             data = dict(
                 mode=mode,

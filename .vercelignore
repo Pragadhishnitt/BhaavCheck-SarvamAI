@@ -28,3 +28,7 @@ BhaavCheck-*-listen*.html
 
 dashboard/
 hosted/
+.ruff_cache/
+node_modules/
+ruff.toml
+.prettierrc.json

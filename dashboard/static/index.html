@@ -1,32 +1,63 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BhaavCheck · Research</title>
-<link rel="stylesheet" href="/static/style.css"><script defer src="/static/results.js"></script>
-</head>
-<body>
-<header><strong>BhaavCheck</strong><span id="status" role="status">Checking availability…</span><button id="refresh">Refresh</button><button hidden id="leave">Lock</button></header>
-<main>
-<form hidden autocomplete="off" aria-labelledby="accessTitle">
- <section class="intro">
-  <span class="eyebrow">Listening study</span>
-  <h2>What did<br>listeners <em>hear?</em></h2>
-  <p>Explore emotion recognition across 11 languages, one language at a time.</p>
-  <svg viewBox="0 0 360 86" aria-hidden="true"></svg>
- </section>
- <section class="gate">
-  <span class="eyebrow">Private dashboard</span>
-  <h1 id="accessTitle">Judge access</h1>
-  <p>Use the invitation code you received from the study organizer.</p>
-  <label for="invite">Invitation code</label>
-  <div class="entry"><input id="invite" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="feedback" placeholder="Paste your code" maxlength="160">
-  <button type="button" id="reveal" aria-controls="invite" aria-pressed="false">Show</button></div>
-  <div id="feedback" role="alert"></div>
-  <button type="submit">Open results →</button>
-  <small>Read-only access · Lock or reload to sign out.</small>
- </section>
-</form>
-<div id="report"></div>
-</main>
-</body></html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/static/icon.svg" />
+    <title>BhaavCheck · Research</title>
+    <link rel="stylesheet" href="/static/style.css" />
+    <script defer src="/static/results.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong>
+        <img src="/static/icon.svg" width="34" height="34" alt="" />
+        BhaavCheck
+      </strong>
+      <span id="status" role="status">Checking availability…</span>
+      <button id="refresh">Refresh</button>
+      <button hidden id="leave">Lock</button>
+    </header>
+    <main>
+      <form hidden autocomplete="off" aria-labelledby="accessTitle">
+        <section class="intro">
+          <span class="eyebrow">Listening study</span>
+          <h2>
+            What did
+            <br />
+            listeners
+            <em>hear?</em>
+          </h2>
+          <p>Explore emotion recognition across 11 languages, one language at a time.</p>
+          <svg viewBox="0 0 360 86" aria-hidden="true"></svg>
+        </section>
+        <section class="gate">
+          <span class="eyebrow">Private dashboard</span>
+          <h1 id="accessTitle">Judge access</h1>
+          <p>Use the invitation code you received from the study organizer.</p>
+          <label for="invite">Invitation code</label>
+          <div class="entry">
+            <input
+              id="invite"
+              type="password"
+              required
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              aria-describedby="feedback"
+              placeholder="Paste your code"
+              maxlength="160"
+            />
+            <button type="button" id="reveal" aria-controls="invite" aria-pressed="false">
+              Show
+            </button>
+          </div>
+          <div id="feedback" role="alert"></div>
+          <button type="submit">Open results →</button>
+          <small>Read-only access · Lock or reload to sign out.</small>
+        </section>
+      </form>
+      <div id="report"></div>
+    </main>
+  </body>
+</html>
