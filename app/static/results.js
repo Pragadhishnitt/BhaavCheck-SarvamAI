@@ -245,6 +245,33 @@ function examineClip(clip, blind = false, scope = reportData.workbench.scope) {
     })
   return wrap
 }
+// The fragment carries only public selections. Owner counts are fetched again.
+function resumeGuestResearch() {
+  const prefix = '#from-explore?'
+  if (!location.hash.startsWith(prefix)) return
+  const params = new URLSearchParams(location.hash.slice(prefix.length))
+  history.replaceState(null, '', '/results')
+  const language = params.get('language'),
+    target = params.get('target'),
+    compare = params.get('compare') || '',
+    mode = params.get('mode')
+  if (
+    !Object.hasOwn(data.languages, language + '-IN') ||
+    !emotions.includes(target) ||
+    (compare && (!emotions.includes(compare) || compare === target)) ||
+    !['quick', 'deep'].includes(mode)
+  )
+    return
+  $('#studyLanguage').value = language
+  for (const selector of ['#audience', '#protocol', '#cohort']) $(selector).value = 'all'
+  focusTarget = target
+  activeView = 'Research Agent'
+  window.initialInvestigation = {
+    tool: compare ? 'get_confusion_matrix' : 'get_emotion_breakdown',
+    compare,
+    mode: mode === 'deep' ? 'agent' : 'quick',
+  }
+}
 function investigate(target, tool = 'get_emotion_breakdown', heard = '') {
   focusTarget = target
   $('#inspectEvidence').close()

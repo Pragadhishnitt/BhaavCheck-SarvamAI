@@ -546,3 +546,60 @@ summary {
     padding: 8px 5px;
   }
 }
+
+#ownerGate {
+  width: min(440px, calc(100% - 28px));
+  max-height: 92dvh;
+  margin: auto;
+  padding: clamp(20px, 5vw, 32px);
+}
+#ownerGate::backdrop {
+  background: rgba(25, 27, 53, 0.55);
+  backdrop-filter: blur(4px);
+}
+#ownerGate h2 {
+  margin: 10px 0 16px;
+  font:
+    normal 36px/1.12 Georgia,
+    serif;
+  letter-spacing: -0.045em;
+}
+#dismissOwner {
+  font-size: 24px;
+  line-height: 1;
+  padding: 4px 9px;
+  color: var(--muted);
+}
+#ownerSelection {
+  border-radius: 10px;
+  background: #fff0e4;
+  color: #903412;
+  font-weight: 700;
+  padding: 10px 14px;
+  margin: 0;
+}
+#ownerInfo {
+  margin: 14px 0 18px;
+}
+#ownerPassword {
+  font-size: 16px;
+  margin: 7px 0;
+}
+#ownerError {
+  color: #a52a12;
+  margin: 8px 0;
+}
+#ownerError:empty {
+  display: none;
+}
+#ownerContinue,
+#stayGuest {
+  width: 100%;
+  margin-top: 10px;
+}
+#ownerForm small {
+  display: block;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}

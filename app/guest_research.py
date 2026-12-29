@@ -1,13 +1,11 @@
 """Public research uses released counts only. No free text, clip IDs or owner tools."""
 
 import base64
-import hmac
-import os
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app import explore, store, studio
+from app import admin, explore, store
 from app.evidence import digest
 from app.research_agent import harness as h
 from app.research_agent import routes
@@ -23,48 +21,11 @@ class Question(h.Strict):
     snapshot: str = h.Field(pattern="^[a-f0-9]{20}$")
 
 
-def enabled():
-    return studio.enabled("CHAT") and studio.enabled("RESEARCH")
-
-
-@router.get("/usage")
+@router.get("/usage", dependencies=[Depends(admin.authenticated)])
 def usage():
+    # Historical attempts from before guest research became counts-only.
     rows = store.rows("select hits from throttle where id='guest:105b'")
-    return dict(enabled=enabled(), calls=rows[0]["hits"] if rows else 0)
-
-
-def throttle(request):
-    source = (
-        request.headers.get("x-vercel-forwarded-for", "unknown").split(",")[0].strip()
-    )
-    key = hmac.digest(
-        os.environ["STUDIO_SESSION_SIGNING_KEY"].encode(), source.encode(), "sha256"
-    ).hex()
-    with store.connection() as db:
-        for bucket, limit in (("guest:minute", 20), ("guest:ip:" + key, 5)):
-            hit = store.execute(
-                db,
-                """
-                insert into throttle values(?,1,now()+interval '1 minute')
-                on conflict(id) do update set
-                 hits=case when throttle.expires<=now() then 1 else throttle.hits+1 end,
-                 expires=case when throttle.expires<=now() then now()+interval '1 minute' else throttle.expires end
-                returning hits""",
-                bucket,
-            ).fetchone()
-            if hit["hits"] > limit:
-                raise HTTPException(
-                    429, "Several investigations just started. Try again in a minute."
-                )
-
-
-class GuestJob(dict):
-    def checkpoint(self):
-        # Count outbound attempts, including failed requests and each tool-loop step.
-        self["total"] = store.rows("""
-            insert into throttle values('guest:105b',1,'infinity')
-            on conflict(id) do update set hits=throttle.hits+1 returning hits
-        """)[0]["hits"]
+    return dict(enabled=False, calls=rows[0]["hits"] if rows else 0)
 
 
 def evidence(question, data):
@@ -87,7 +48,7 @@ def evidence(question, data):
         snapshot=question.snapshot,
         tool="get_emotion_breakdown",
         target=question.target,
-        mode="quick" if question.mode == "quick" else "agent",
+        mode="offline",
     )
 
     def measurement(row, ref):
@@ -167,43 +128,31 @@ def exports(q, data, finding):
     return dict(redacted=portable, cowork=base64.b64encode(archive).decode("ascii"))
 
 
-@router.post("/research")
-def investigate(question: Question, request: Request, data=Depends(explore.report)):
+def counts_only(question: Question, request: Request):
     if request.headers.get("x-studio-action") != "investigate":
         raise HTTPException(403, "Open a new investigation from Studio.")
+    # Never accept a paid run here, even from an old tab with a valid owner cookie.
+    # Owner Studio requires its own session, CSRF, snapshot preview and cost approval.
+    if question.mode != "offline":
+        raise HTTPException(401, "Sign in as owner in Studio to use Quick or Deep.")
+    return question
+
+
+@router.post("/research")
+def investigate(
+    question: Question = Depends(counts_only), data=Depends(explore.report)
+):
     q, analysis = evidence(question, data)
-    job = GuestJob(events=[], cancel=False, calls=0, total=None)
-    if question.mode == "offline":
-        issued = {
-            k: v
-            for k, v in analysis["safe"].items()
-            if k in {q.tool, "get_emotion_breakdown", "check_confounders"}
-        }
-        decision = h.Decision(
-            refs=[item["ref"] for item in issued[q.tool]],
-            hypothesis="unknown",
-            experiment="repeat",
-        )
-    else:
-        if not enabled():
-            raise HTTPException(503, "The live model is currently disabled.")
-        throttle(request)
-        try:
-            decision, issued = h.run_model(
-                q, analysis, 1 if q.mode == "quick" else 4, job
-            )
-        except (
-            HTTPException,
-            ValueError,
-            KeyError,
-            TypeError,
-            IndexError,
-            AttributeError,
-        ):
-            raise HTTPException(
-                502,
-                "No verified model answer returned. Use Counts only to inspect and export the published evidence.",
-            ) from None
+    issued = {
+        k: v
+        for k, v in analysis["safe"].items()
+        if k in {q.tool, "get_emotion_breakdown", "check_confounders"}
+    }
+    decision = h.Decision(
+        refs=[item["ref"] for item in issued[q.tool]],
+        hypothesis="unknown",
+        experiment="repeat",
+    )
     finding = dict(
         compare=question.compare,
         snapshot=q.snapshot,
@@ -211,15 +160,15 @@ def investigate(question: Question, request: Request, data=Depends(explore.repor
         language=q.scope.language,
         method=q.scope.method,
         target=q.target,
-        model="Offline" if question.mode == "offline" else "Sarvam 105B",
+        model="Offline",
         mode=question.mode,
-        calls=job["calls"],
-        total=job["total"],
+        calls=0,
+        total=None,
         hypothesis=h.IDEAS[decision.hypothesis],
         design=decision.experiment,
         experiment=h.DESIGNS[decision.experiment],
         refs=decision.refs,
         evidence=issued,
-        tools=job["events"],
+        tools=[],
     )
     return finding | exports(q, data, finding)

@@ -8,9 +8,9 @@ async function guestUsage() {
     const data = await res.json()
     banner.hidden = data.calls <= 50
     banner.textContent =
-      'High AI usage · ' +
+      'Past guest usage · ' +
       data.calls +
-      ' guest 105B calls. Check remaining Sarvam credits before running more investigations.'
+      ' previous 105B call attempts. Public investigations now use counts only.'
     return data
   } catch {
     banner.textContent =
@@ -18,6 +18,3 @@ async function guestUsage() {
     banner.hidden = false
   }
 }
-setInterval(() => {
-  if (!document.hidden) guestUsage()
-}, 60000)

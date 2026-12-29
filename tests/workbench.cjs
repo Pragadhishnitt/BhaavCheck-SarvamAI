@@ -17,6 +17,7 @@ async function main() {
       if (x.type() === 'error') console.log(x.text().slice(0, 120))
     })
     page.setDefaultTimeout(20000)
+    await exerciseOwnerGate(browser)
     await page.goto('http://127.0.0.1:' + process.env.TEST_PORT + '/results')
     await page.fill('#password', process.env.TEST_OWNER)
     await page.press('#password', 'Enter')
@@ -318,5 +319,95 @@ async function exerciseDictation(page, click, fit) {
           (code === 'en-IN' || !usesScript(l.native + ' English', code)),
       ),
     ),
+  )
+}
+
+async function exerciseOwnerGate(browser) {
+  const url = 'http://127.0.0.1:' + process.env.TEST_PORT
+  const page = await browser.newPage({ viewport: { width: 360, height: 800 } })
+  page.setDefaultTimeout(9000)
+  const errors = [],
+    paid = [],
+    logins = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('request', (r) => {
+    const path = new URL(r.url()).pathname
+    if (path === '/api/admin/login') logins.push(path)
+    if (
+      r.method() === 'POST' &&
+      (path.includes('research-agent/') ||
+        (path === '/api/explore/research' && r.postDataJSON()?.mode !== 'offline'))
+    )
+      paid.push(path)
+  })
+  await page.route('**/static/samples/library.json', (r) => r.fulfill({ json: [] }))
+  const open = async () => {
+    await page.goto(url + '/explore#research')
+    await page.waitForSelector('#runGuest:enabled')
+  }
+  await open()
+  await page.click('#runGuest')
+  await page.waitForSelector('#ownerGate[open]')
+  assert(
+    await page
+      .locator('#ownerPassword')
+      .evaluate((x) => x === document.activeElement && x.type === 'password'),
+  )
+  await page.fill('#ownerPassword', 'unsubmitted')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelector('#ownerPassword').value === '')
+  await page.click('#runGuest')
+  await page.click('#stayGuest')
+  assert(await page.locator('input[value=offline]').isChecked())
+  await page.click('#runGuest')
+  await page.waitForSelector('#answer .zip')
+  assert.deepEqual(logins, [])
+  await page.selectOption('#against', 'fear')
+  await page.check('input[value=deep]')
+  await page.click('#runGuest')
+  await page.waitForSelector('#ownerGate[open]')
+  assert.match(await page.innerText('#ownerSelection'), /Tamil · Sad vs Fear · Deep/)
+  for (const width of [320, 1350]) {
+    await page.setViewportSize({ width, height: 790 })
+    assert(await page.locator('#ownerGate').evaluate((el) => el.scrollWidth <= el.clientWidth))
+    if (process.env.TEST_SCREEN)
+      await page.screenshot({ path: process.env.TEST_SCREEN + 'gate' + width + '.png' })
+  }
+  await page.fill('#ownerPassword', 'incorrect')
+  await page.press('#ownerPassword', 'Enter')
+  await page.getByText('Incorrect password.').waitFor()
+  assert(await page.locator('#ownerGate').isVisible())
+  assert.equal(await page.inputValue('#ownerPassword'), '')
+  await page.fill('#ownerPassword', process.env.TEST_OWNER)
+  await page.click('#ownerContinue')
+  const agent = async (mode, tool, emotion) => {
+    await page.waitForSelector('select[aria-label=Mode]')
+    assert.equal(page.url(), url + '/results')
+    assert.equal(await page.inputValue('#studyLanguage'), 'ta')
+    assert.equal(await page.inputValue('select[aria-label=Mode]'), mode)
+    assert.equal(await page.inputValue('select[aria-label="Research question"]'), tool)
+    assert.equal(await page.inputValue('select[aria-label="Requested emotion"]'), emotion)
+    assert.equal(await page.inputValue('select[aria-label=Response]'), '')
+    assert.deepEqual(paid, [])
+  }
+  await agent('agent', 'get_confusion_matrix', 'sad')
+  await page.getByText(/From Explore · Tamil · Sad .* vs Fear/).waitFor()
+  if (process.env.TEST_SCREEN)
+    await page.screenshot({ path: process.env.TEST_SCREEN + 'research-return.png' })
+  await open()
+  await page.selectOption('#target', 'fear')
+  await page.click('#runGuest')
+  await agent('quick', 'get_emotion_breakdown', 'fear')
+  assert.equal(logins.length, 2)
+  await page.click('#logout')
+  await page.waitForSelector('#password:visible')
+  await open()
+  await page.click('#runGuest')
+  await page.waitForSelector('#ownerGate[open]')
+  assert.deepEqual(paid, [])
+  assert.deepEqual(errors, [])
+  await page.close()
+  console.log(
+    'Guest offline export, owner password, research handoff, session reuse and sign-out passed',
   )
 }

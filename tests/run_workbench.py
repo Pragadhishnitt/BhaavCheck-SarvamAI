@@ -26,8 +26,10 @@ os.environ.update(
     STUDIO_EXTRA_VOICES="second_ta_voice",
 )
 from test_evidence import events
+from test_explore import example
+from test_explore import row as guest_row
 
-from app import dictate, lab, store, studio
+from app import dictate, explore, guest_research, lab, store, studio
 from app.main import app
 
 
@@ -79,7 +81,8 @@ def run():
             SARVAM_API_KEY="test",
             STUDIO_LIVE_TTS="false",
             STUDIO_LIVE_STT="false",
-            STUDIO_LIVE_CHAT="false",
+            STUDIO_LIVE_CHAT="true",
+            STUDIO_LIVE_RESEARCH="true",
             STUDIO_LIVE_PRISM="false",
             STUDIO_LIVE_MAYURA="true",  # Exercise the cost dialog before cancelling.
             STUDIO_LIVE_DICTATE="true",
@@ -109,6 +112,10 @@ def run():
             )
 
         dictate.preparation.call = call
+        # Exercise the real owner login and guest routes on disposable data only.
+        explore.aggregate_rows = lambda: [*example(), guest_row("ta", "fear", 6, 7, 6)]
+        app.include_router(explore.router)
+        app.include_router(guest_research.router)
         seed()
         sock.bind(("127.0.0.1", 0))
         server = uvicorn.Server(uvicorn.Config(app, log_level="error"))

@@ -79,10 +79,12 @@ def test_public_research(monkeypatch):
     app.dependency_overrides[explore.report] = lambda: dict(results=data)
     c = TestClient(app)
     body = dict(
-        language="ta", target="sad", mode="quick", snapshot=digest(data["rows"])
+        language="ta", target="sad", mode="offline", snapshot=digest(data["rows"])
     )
     path = "/api/explore/research"
-    monkeypatch.setattr(g, "enabled", lambda: True)
+    monkeypatch.setattr(
+        g.h, "run_model", lambda *args: pytest.fail("Unexpected provider call")
+    )
     assert c.post(path, json=body).status_code == 403
     c.headers["x-studio-action"] = "investigate"
     for bad, code in [
@@ -93,29 +95,28 @@ def test_public_research(monkeypatch):
         (dict(mode="admin"), 422),
     ]:
         assert c.post(path, json=body | bad).status_code == code
-    monkeypatch.setattr(g, "throttle", lambda request: None)
-    monkeypatch.setattr(g.GuestJob, "checkpoint", lambda self: self.update(total=51))
-
-    def answer(q, a, budget, job):
-        assert "private" not in str(a) and "angry" not in str(a)
-        assert "happy" not in str(a)
-        assert budget == 1
-        job.checkpoint()
-        job["calls"] += 1
-        return (
-            g.h.Decision(refs=["E3.1"], hypothesis="mix", experiment="voice"),
-            a["safe"],
-        )
-
-    monkeypatch.setattr(g.h, "run_model", answer)
     result = c.post(path, json=body).json()
-    assert result["total"] == 51 and result["calls"] == 1
+    assert result["calls"] == 0 and result["model"] == "Offline"
     assert result["refs"] == ["E3.1"]
-    monkeypatch.setattr(g, "enabled", lambda: False)
-    assert c.post(path, json=body).status_code == 503
+    assert "private" not in str(result)
 
 
-def test_guest_comparison_and_cowork(monkeypatch):
+@pytest.mark.parametrize("mode", ["quick", "deep"])
+def test_guest_paid_research_rejected_before_reading_study(mode, monkeypatch):
+    app = FastAPI()
+    app.include_router(g.router)
+    app.dependency_overrides[explore.report] = lambda: pytest.fail("Unexpected query")
+    monkeypatch.setattr(g.h, "run_model", lambda *args: pytest.fail("Unexpected call"))
+    c = TestClient(app, headers={"x-studio-action": "investigate"})
+    response = c.post(
+        "/api/explore/research",
+        json=dict(language="ta", target="sad", mode=mode, snapshot="a" * 20),
+    )
+    assert response.status_code == 401
+    assert "owner" in response.json()["detail"]
+
+
+def test_guest_comparison_and_cowork():
     import base64
     import io
     import json
@@ -138,7 +139,6 @@ def test_guest_comparison_and_cowork(monkeypatch):
         snapshot=digest(data["rows"]),
     )
     path = "/api/explore/research"
-    monkeypatch.setattr(g, "enabled", lambda: False)
     for other in ("happy", "sad", "angry"):
         assert c.post(path, json=body | {"compare": other}).status_code == 409
     result = c.post(path, json=body).json()

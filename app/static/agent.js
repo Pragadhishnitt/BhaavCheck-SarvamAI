@@ -467,7 +467,32 @@ const researchAgent = (() => {
       },
       first.heard,
     )
-    const mode = select('Mode', { offline: 'Offline', quick: 'Quick', agent: 'Deep' }, 'offline')
+    const mode = select(
+      'Mode',
+      { offline: 'Offline', quick: 'Quick', agent: 'Deep' },
+      data.research && first.mode ? first.mode : 'offline',
+    )
+    if (first.mode) {
+      const selected = [focusTarget, first.compare].filter(Boolean).map((key) => {
+        const row = w.matrix.find((r) => r.group === key)
+        return (
+          title(key) +
+          (row?.votes ? ' · ' + row.correct + '/' + row.votes + ' matched' : ' · no votes')
+        )
+      })
+      panel.append(
+        node(
+          'p',
+          'From Explore · ' +
+            langName(w.scope.language) +
+            ' · ' +
+            selected.join(' vs ') +
+            (first.compare ? '. Owner analysis compares all five requested emotions.' : '.') +
+            ' Check the current evidence before confirming a paid run.',
+          'notice',
+        ),
+      )
+    }
     const modeHelp = node('small', '', 'analysisHint')
     const explain = () => {
       modeHelp.textContent =
@@ -762,6 +787,10 @@ const researchAgent = (() => {
       button('Review notes ↓', () => notes.focus(), 'link'),
     )
     box.append(panel, noteArea, result)
+    if (first.mode) {
+      tool.focus({ preventScroll: true })
+      $('#views').scrollIntoView({ block: 'start' })
+    }
   }
   return { open }
 })()

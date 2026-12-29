@@ -7,7 +7,6 @@
     <link rel="icon" href="/static/icon.svg" />
     <link rel="stylesheet" href="/static/studio.css" />
     <link rel="stylesheet" href="/static/explore.css" />
-    <script defer src="/static/guest-usage.js"></script>
     <script defer src="/static/emotion-charts.js"></script>
     <script defer src="/static/explore-tools.js"></script>
     <script defer src="/static/explore.js"></script>
@@ -33,7 +32,6 @@
       </div>
     </header>
     <main class="wrap">
-      <p id="guestUsage" role="status" hidden></p>
       <div class="intro">
         <div>
           <div class="kicker">Guest Studio · 11 languages</div>
@@ -129,7 +127,7 @@
       <section id="view-research" hidden>
         <div class="grid">
           <article class="panel">
-            <div class="kicker">Live · Sarvam 105B</div>
+            <div class="kicker">Research · Sarvam 105B</div>
             <h2>Investigate recognition</h2>
             <a class="jump" href="#emotions">See emotion matrix &amp; flow →</a>
             <label>
@@ -146,12 +144,12 @@
               <label>
                 <input type="radio" name="mode" value="quick" checked />
                 Quick
-                <small>One model response</small>
+                <small>Owner access · One model response</small>
               </label>
               <label>
                 <input type="radio" name="mode" value="deep" />
                 Deep
-                <small>Up to four calls with evidence tools</small>
+                <small>Owner access · Up to four calls</small>
               </label>
               <label>
                 <input type="radio" name="mode" value="offline" />
@@ -159,11 +157,11 @@
                 <small>Evidence and Cowork ZIP · no AI call</small>
               </label>
             </fieldset>
-            <button id="runGuest" class="primary">Run investigation →</button>
+            <button id="runGuest" class="primary">Continue as owner →</button>
             <p id="running" role="status"></p>
             <small>
-              Quick and Deep use the host’s credits. Only released counts and study limitations go
-              to Sarvam. No recordings, draft text or notes are sent.
+              Anyone can use Counts only. Quick and Deep require owner sign-in and a separate
+              confirmation before using credits.
             </small>
           </article>
           <article class="panel" id="answer" aria-live="polite"></article>
@@ -268,5 +266,35 @@
         </a>
       </footer>
     </main>
+    <dialog id="ownerGate" aria-labelledby="ownerTitle" aria-describedby="ownerInfo">
+      <form id="ownerForm" method="dialog">
+        <div class="between">
+          <span class="kicker">Studio · Sarvam 105B</span>
+          <button type="button" id="dismissOwner" aria-label="Close sign-in">×</button>
+        </div>
+        <h2 id="ownerTitle">Sign in as owner</h2>
+        <p id="ownerSelection"></p>
+        <p id="ownerInfo">
+          Continue in the owner dashboard. You’ll review the evidence and confirm the cost before
+          any AI call.
+        </p>
+        <label for="ownerPassword">Owner password</label>
+        <input
+          type="password"
+          id="ownerPassword"
+          autocomplete="current-password"
+          required
+          maxlength="1024"
+          autofocus
+        />
+        <p role="alert" id="ownerError"></p>
+        <button class="primary" id="ownerContinue">Sign in and continue →</button>
+        <button type="button" class="link" id="stayGuest">Use Counts only instead</button>
+        <small>
+          Owner access includes private data and study controls. Download any guest work you want to
+          keep before leaving.
+        </small>
+      </form>
+    </dialog>
   </body>
 </html>

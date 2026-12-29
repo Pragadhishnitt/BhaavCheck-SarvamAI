@@ -208,7 +208,7 @@ async function load(recent = false) {
 }
 async function start(session) {
   csrf = session.csrf
-  if (session.explore && !window.guestCounterEnabled) {
+  if (session.owner && session.explore && !window.guestCounterEnabled) {
     window.guestCounterEnabled = true
     guestUsage()
   }
@@ -224,7 +224,8 @@ async function start(session) {
   }
   $('#loading').hidden = false
   $('#loading').textContent = 'Loading your private library…'
-  if (location.pathname === '/results') window.prepareOverview?.()
+  if (location.pathname === '/results' && !location.hash.startsWith('#from-explore?'))
+    window.prepareOverview?.()
   await load(true)
   $('#loading').hidden = $('#login').hidden = true
   $('#work').hidden = $('nav').hidden = $('#logout').hidden = false
@@ -238,7 +239,10 @@ async function start(session) {
   if (/^#pilot-[a-z]{2}$/.test(location.hash) && data.languages[location.hash.slice(-2) + '-IN'])
     return rounds.openPhonePilot()
   if (location.pathname.startsWith('/scene/')) return show('scenes')
-  if (location.pathname === '/results') return show('results')
+  if (location.pathname === '/results') {
+    resumeGuestResearch()
+    return show('results')
+  }
   if (!clips.length && creationQueue.count) return creationQueue.open()
   show(clips.length ? 'library' : 'new')
   // One bounded read for the default report while the owner browses the library.

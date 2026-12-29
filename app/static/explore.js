@@ -8,7 +8,11 @@ const titles = {
   ],
   review: ['Review', 'samples', 'Listen, flag issues and download your own review notes.'],
   results: ['Listening', 'results', 'Select an emotion to follow the votes behind it.'],
-  research: ['Research', 'agent', 'Test a question against published evidence with Sarvam 105B.'],
+  research: [
+    'Research',
+    'agent',
+    'Explore published counts or sign in for a Sarvam 105B investigation.',
+  ],
   library: [
     'Sample',
     'library',
@@ -168,7 +172,7 @@ function drawChart() {
           ' can’t tell.',
       ),
       row.research_ready
-        ? action('Investigate with 105B →', () => go('research'), 'primary')
+        ? action('Explore this result →', () => go('research'), 'primary')
         : el('p', 'Preliminary counts · More sessions needed for research.'),
     )
     if (row.breakdown)
@@ -287,11 +291,11 @@ function render() {
       el('h2', 'What you’ll get'),
       el(
         'p',
-        'Every result includes a Cowork ZIP, redacted JSON, public reproduction file, evidence JSON and research brief.',
+        'Counts only gives you a research brief, evidence JSON, a public reproduction file, redacted JSON and a Cowork ZIP.',
       ),
       el(
         'p',
-        'A possible explanation, a follow-up experiment and the exact counts the model used.',
+        'Quick and Deep open the owner Research Agent with your selection. Preview the current evidence there before running the model.',
       ),
       el('h3', 'Evidence rules'),
       el(
@@ -300,7 +304,7 @@ function render() {
       ),
       el(
         'p',
-        'Sessions can include multiple judgments. Individual answers and private recordings stay outside this investigation.',
+        'Sessions can include multiple judgments. Guest reports contain only published evidence.',
       ),
     )
 }
@@ -329,7 +333,7 @@ async function refresh() {
 }
 $('reload').onclick = refresh
 setInterval(() => {
-  if (!document.hidden && !running) refresh()
+  if (!document.hidden && !running && !ownerGate.open) refresh()
 }, 30000)
 function showFinding(box, f) {
   const row = f.evidence.get_emotion_breakdown[0]
@@ -464,22 +468,124 @@ function historyView() {
     box.append(card)
   }
 }
+const ownerGate = $('ownerGate')
+const ownerForm = $('ownerForm')
+const ownerPassword = $('ownerPassword')
+const guestMode = () => document.querySelector('input[name=mode]:checked').value
+let ownerDestination,
+  signingIn = false
+
+function labelResearchAction() {
+  $('runGuest').textContent =
+    guestMode() === 'offline' ? 'Get counts and exports →' : 'Continue as owner →'
+}
+for (const radio of document.querySelectorAll('input[name=mode]'))
+  radio.onchange = labelResearchAction
+labelResearchAction()
+
+async function readSession() {
+  const response = await fetch('/api/admin/session', { cache: 'no-store' })
+  if (!response.ok) throw Error('Could not check your session. Try again.')
+  return response.json()
+}
+
+async function openOwner(input) {
+  const params = new URLSearchParams({
+    language: input.language,
+    target: input.target,
+    compare: input.compare,
+    mode: input.mode,
+  })
+  ownerDestination = '/results#from-explore?' + params
+  $('ownerSelection').textContent =
+    names[input.language] +
+    ' · ' +
+    label(input.target) +
+    (input.compare ? ' vs ' + label(input.compare) : '') +
+    ' · ' +
+    label(input.mode)
+  $('running').textContent = 'Checking owner access…'
+  try {
+    const session = await readSession()
+    if (page !== 'research') {
+      $('running').textContent = ''
+      return
+    }
+    if (session.owner) {
+      location.assign(ownerDestination)
+      return
+    }
+    $('running').textContent = ''
+    ownerGate.showModal()
+  } catch (e) {
+    $('running').textContent = e.message || 'Unable to reach Studio. Retry or use Counts only.'
+  }
+}
+function closeOwner() {
+  if (!signingIn) ownerGate.close()
+}
+$('dismissOwner').onclick = closeOwner
+ownerGate.oncancel = (event) => {
+  if (signingIn) event.preventDefault()
+}
+ownerGate.onclose = () => {
+  ownerForm.reset()
+  $('ownerError').textContent = ''
+}
+$('stayGuest').onclick = () => {
+  closeOwner()
+  document.querySelector('input[name=mode][value=offline]').checked = true
+  labelResearchAction()
+  $('runGuest').focus()
+}
+ownerForm.onsubmit = async (event) => {
+  event.preventDefault()
+  if (signingIn) return
+  signingIn = true
+  $('ownerError').textContent = ''
+  $('ownerContinue').textContent = 'Signing in…'
+  for (const control of ownerForm.elements) control.disabled = true
+  try {
+    // Recheck in case the session expired or another tab already signed in.
+    const session = await readSession()
+    if (!session.owner) {
+      const auth = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf },
+        body: JSON.stringify({ password: ownerPassword.value }),
+      })
+      const result = await auth.json()
+      if (!auth.ok || !result.owner) throw Error(result.detail || 'Sign-in failed. Try again.')
+    }
+    ownerGate.close()
+    location.assign(ownerDestination)
+  } catch (error) {
+    $('ownerError').textContent = error.message || 'Sign-in failed. Try again.'
+  } finally {
+    ownerPassword.value = ''
+    signingIn = false
+    for (const control of ownerForm.elements) control.disabled = false
+    $('ownerContinue').textContent = 'Sign in and continue →'
+    if (ownerGate.open) ownerPassword.focus()
+  }
+}
 $('runGuest').onclick = async () => {
   if (running || selected()?.recognized == null) return
   const input = {
     language: lang,
     target,
     compare,
-    mode: document.querySelector('input[name=mode]:checked').value,
+    mode: guestMode(),
     snapshot: data.snapshot,
   }
   running = true
   $('runGuest').disabled = true
-  $('running').textContent =
-    input.mode === 'offline'
-      ? 'Preparing evidence…'
-      : 'Checking evidence with Sarvam 105B… You can explore another tab while this runs.'
   try {
+    if (input.mode !== 'offline') {
+      await openOwner(input)
+      return
+    }
+    $('running').textContent = 'Preparing evidence…'
     const res = await fetch('/api/explore/research', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Studio-Action': 'investigate' },
@@ -496,7 +602,6 @@ $('runGuest').onclick = async () => {
   } finally {
     running = false
     render()
-    guestUsage()
   }
 }
 function library() {
@@ -685,7 +790,6 @@ installTools()
 view()
 historyView()
 render()
-guestUsage()
 refresh()
 loadDraft()
 fetch('/static/samples/library.json')
