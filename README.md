@@ -45,6 +45,8 @@ Imagine asking a voice to say “I’m really happy today” with sadness. **Pri
 
 The table follows the owner Studio workflow. Each tool name links to its implementation.
 
+**Token Factory** hosts Sarvam 105B and other models on Sarvam’s infrastructure. BhaavCheck calls 105B directly through the Sarvam SDK’s Chat Completions API for Scenes and Research. Token Factory also offers OpenAI-compatible endpoints so teams can use existing clients and switch between supported models through the same API. [Sarvam Token Factory documentation](https://docs.sarvam.ai/api/token-factory)
+
 | Sarvam tool | Where to find it | What it does |
 | --- | --- | --- |
 | [Dictate](app/dictate.py) | **Create** or **Languages → Translate → Dictate** | Detects the spoken language and returns editable text. Studio checks the script before insertion. In **Review** and **Results → Research Agent**, Dictate also captures private reviewer notes. |
