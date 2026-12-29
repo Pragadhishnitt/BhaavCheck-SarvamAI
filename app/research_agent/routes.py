@@ -345,6 +345,8 @@ def feedback(r):
     target = r["target"]
     cell = next(x for x in r["matrix"] if x["target"] == target)
     observation = f'{cell["votes"]} judgments from {cell["sessions"]} sessions.'
+    if "correct" in cell:
+        observation += f' {cell["correct"]} matched the requested emotion.'
     if "confused" in cell:
         observation += f' {cell["confused"]} were heard as another emotion.'
     if r.get("response"):
@@ -365,7 +367,17 @@ def feedback(r):
     )
 
 
-def package(rows):
+def package(rows, *, guest=False):
+    # Guest investigations are not approvals. Keep the same ten-file workflow.
+    filename = "guest-findings.json" if guest else "approved-findings.json"
+
+    def wording(text):
+        if not guest:
+            return text
+        return text.replace("approved-findings.json", filename).replace(
+            "approved BhaavCheck", "guest BhaavCheck"
+        )
+
     stream = io.BytesIO()
     table = io.StringIO()
     csvout = csv.writer(table)
@@ -397,7 +409,7 @@ def package(rows):
                 ]
             )
     with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("approved-findings.json", json.dumps(rows, indent=2))
+        z.writestr(filename, json.dumps(rows, indent=2))
         z.writestr("evidence-summary.csv", table.getvalue())
         z.writestr(
             "coverage-summary.csv",
@@ -416,11 +428,16 @@ def package(rows):
         z.writestr("product-feedback.md", "\n\n".join(feedback(r) for r in rows))
         z.writestr(
             "study-methodology.md",
-            "Completed, cleared public sessions only. Separate self-reports and listening checks. Multiple judgments per session. Uncertain responses stay in the denominator. Suppressed cells are unknown. No causal inference.",
+            "Completed, cleared public sessions only. Separate self-reports and listening checks. Multiple judgments per session. Uncertain responses stay in the denominator. Suppressed cells are unknown. No causal inference."
+            + (
+                " Guest analysis of public batches. No owner approval. Recognition alone cannot distinguish other emotions from uncertain votes."
+                if guest
+                else ""
+            ),
         )
         z.writestr(
             "START-HERE.md",
-            """# Review this finding in Cowork
+            wording("""# Review this finding in Cowork
 
 1. Unzip this package. Check approved-findings.json, product-feedback.md and the CSVs before sharing.
 2. In a private workspace allowed to receive this evidence, attach the extracted files, including the contents of cowork/. Keep the private reproduction JSON, audio, API keys and personal notes out.
@@ -431,9 +448,9 @@ def package(rows):
 4. Verify the numbers against the CSV and Studio before deciding whether to share the draft. Suppressed fields are unknown. Do not infer missing counts or claim a cause.
 
 Downloading the ZIP does not contact Cowork or install a skill.
-""",
+"""),
         )
-        z.writestr("cowork/SKILL.md", SKILL)
+        z.writestr("cowork/SKILL.md", wording(SKILL))
         z.writestr(
             "cowork/output-template.md",
             "Finding ID | evidence | impact | limitations | next experiment | dependency | priority",
@@ -523,7 +540,7 @@ def load_snapshot(data: Snapshot):
     try:
         datetime.fromisoformat(data.captured)
         if (
-            data.version != 1
+            data.version not in (1, 2)
             or data.language not in (*research.NATIVE, "all", "self")
             or data.design not in DESIGNS
             or data.method not in ("listening_checks", "self_reported")
@@ -559,6 +576,17 @@ def load_snapshot(data: Snapshot):
             data.method == "self_reported"
         ):
             raise ValueError
+        # V2 is exclusively public recognition. It never carries private cell splits.
+        if data.version == 2 and (
+            data.min_votes != 10
+            or data.min_sessions != 5
+            or data.audience != "all"
+            or data.protocol != "all"
+            or data.response is not None
+            or focus.correct is None
+            or data.language in ("all", "self")
+        ):
+            raise ValueError
         for row in data.matrix:
             if (
                 row.target not in EMOTIONS
@@ -572,7 +600,13 @@ def load_snapshot(data: Snapshot):
                 value = getattr(row, field)
                 if value is not None and not 5 <= value <= row.votes - 5:
                     raise ValueError
-            if row.correct is not None or row.unsure is not None:
+            if data.version == 2:
+                if any(
+                    x is not None
+                    for x in (row.unsure, row.confused, row.robotic, row.wrong_word)
+                ):
+                    raise ValueError
+            elif row.correct is not None or row.unsure is not None:
                 if (
                     None in (row.correct, row.confused, row.unsure)
                     or row.correct + row.confused + row.unsure != row.votes

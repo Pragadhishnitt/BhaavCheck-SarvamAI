@@ -48,13 +48,15 @@ Set credentials in a private local `.env` and restart Studio. Keep `MOCK_SARVAM=
 | Offline | Default | Local calculations only |
 | Quick · Sarvam 105B | `STUDIO_LIVE_CHAT=true` and `STUDIO_LIVE_RESEARCH=true` | One model request |
 | Deep · Sarvam 105B | Same switches | Up to four requests and eight model-selected tool calls, with a 90-second run deadline |
-| Dictate | `STUDIO_LIVE_DICTATE=true` | One confirmed upload of a new note, up to 30 seconds |
+| Dictate | `STUDIO_LIVE_DICTATE=true` | One confirmed upload of a recording, up to 30 seconds |
 
 The 17 read-only analyses are defined in [evidence.py](../app/evidence.py). Python calculates measurements from one transaction. Previews expire after five minutes. Studio rechecks the scope and snapshot at launch. It permits one concurrent investigation per process. Each model request has a 1,200-output-token limit and retries disabled. Stop prevents further requests after any in-flight call. A failed call may incur provider charges. The model chooses from bounded hypotheses and designs. Studio rejects unissued evidence codes, invalid tools, malformed decisions and extra fields. Studio displays the counts itself.
 
 Only allowlisted aggregates, group codes, methodological caveats and selected study filters are eligible for research prompts. Small cells and complements are suppressed. Never pass raw owner exports to a model. The private mapping includes wording, voice, request IDs and per-take counts. The model has no voting, generation, moderation, storage or publication tool.
 
 Open **Research Agent → Private review notes** before previewing or running an investigation. Notes work even when the review queue is empty or the evidence check blocks a finding. **Download private note** saves a text file locally. Approval attaches the note to an eligible private finding. Download any unsaved draft before changing tabs, filters or reloading.
+
+For study wording, see [Dictate a sentence](studio.md#dictate-a-sentence). Review notes use their own mixed-language transcription workflow.
 
 For voice notes, choose **Dictate a note** here or in Review, allow microphone access, speak, choose **Stop**, play the local recording and explicitly confirm **Transcribe note → Send note**. Only the new note goes to Dictate. Compare the raw transcript to the edited text, correct it, append and save manually. A degraded response can be edited. Discarding locally cannot recall audio already sent to the provider. Listening-check recordings stay on their original workflow.
 

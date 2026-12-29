@@ -28,6 +28,18 @@ In **Library → Recordings**, open **All languages** to filter by the language 
 2. Open **Review** for the next active, unreviewed take. Flag wording or pronunciation problems separately from weak emotion. A flat performance can be useful evidence.
 3. Add notes and choose **Save & next**. Search the Library by sentence or voice to revisit a take. Deactivated takes leave the queue and can be restored from **Inactive**.
 
+## Dictate a sentence
+
+Dictate converts speech into editable text. Use **Create** for an experiment or **Languages → Translate** for a source. In a private owner installation configure your own `SARVAM_API_KEY`, `MOCK_SARVAM=false` and `STUDIO_LIVE_DICTATE=true`, then restart Studio. Use localhost or HTTPS and grant microphone access. The public guest experience has no owner Dictate access.
+
+1. Choose **Dictate** and speak a single line in any study language. Stop within 30 seconds and listen to the local preview. **Discard** before sending uses no credits. Switching tabs or leaving this view can clear an unfinished recording.
+2. Leave **Auto-detect language** selected or choose the language yourself. **Transcribe → Transcribe recording** sends only the new audio for one paid call. Studio keeps a request receipt. The recording does not become a library take, study response or human listening check.
+3. Check the detected language, wording, numbers and names. For Malayalam look for **മലയാളം**. Open **Raw transcript** to compare the recognition with the finished text. If detection is wrong, select the language and confirm **Transcribe again**. The same local recording can be reused until discarded or inserted. There are no automatic retries.
+4. Insert the edited line. Studio changes the destination language on insertion and refreshes the Create voice choices and request preview. Existing wording in the same language receives an append. If the destination contains another language, preserve or clear it first. A locked translation must be edited through the language desk.
+5. In **Translate**, an English source can be saved directly. Other source languages need a separately confirmed Mayura call to create the English reference. Review it before selecting translation targets. Dictation support is independent of whether a synthesis voice is configured.
+
+[Dictate language codes](https://docs.sarvam.ai/api/api-guides-tutorials/dictate/how-to/audio-and-languages) differ for Odia. Studio uses `od-IN` internally and sends `or-IN` to Dictate. Auto-detection can make mistakes, especially on short or mixed-language recordings. Studio checks letters against the expected writing system before insertion. Hindi and Marathi both use Devanagari, so only a fluent review can confirm the actual language and meaning.
+
 ## Generate real speech
 
 > [!CAUTION]

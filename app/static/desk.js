@@ -22,7 +22,9 @@ function selectLanguage(lang){
  $('#cue').textContent=''
 }
 function configureLanguages(){
- for(const el of ['#language','#inviteLang','#releaseLang','#studyLanguage','#sceneLang'])if($(el))languageOptions($(el),el==='#studyLanguage')
+ for(const el of ['#language','#sourceLang','#inviteLang','#releaseLang','#studyLanguage','#sceneLang'])if($(el))languageOptions($(el),el==='#studyLanguage')
+ setupTextDictation()
+ $('#sourceLang').onchange()
  selectLanguage($('#language').value)
 }
 function clearDraft(){
@@ -67,10 +69,14 @@ async function refreshDesk(id=$('#sources').value){
  }
 }
 $('#syncDesk').onclick=()=>refreshDesk()
-$('#sourceLang').onchange=()=>$('#addSource').textContent=$('#sourceLang').value==='ta-IN'?'Get English reference':'Save source'
+$('#sourceLang').onchange=()=>{
+ const lang=$('#sourceLang').value
+ $('#sourceText').lang=lang
+ $('#addSource').textContent=lang==='en-IN'?'Save source':'Get English reference'
+}
 $('#addSource').onclick=async()=>{
  const language=$('#sourceLang').value,original=$('#sourceText').value
- const count=Number(language==='ta-IN')
+ const count=Number(language!=='en-IN')
  if(count&&!await confirmCost('Create reference?',original+'\n1 Mayura call to English.','Use credits'))return
  const s=await api('sources',{language,original,confirm_calls:count})
  $('#sourceText').value='';await refreshDesk(s.id)

@@ -158,3 +158,87 @@ def test_eleven_languages_and_protocols(owner):
         assert (r["method"] == "self_reported") == (
             lang == "self" or lang in research.SELF_REPORT_LANGUAGES
         )
+
+
+def test_wording_dictate(owner, monkeypatch):
+    from unittest.mock import Mock
+    from app import lab
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as f:
+        f.setparams((1, 2, 16000, 16000, "NONE", ""))
+        f.writeframes(b"xx" * 16000)
+    audio = dict(wav=base64.b64encode(buf.getvalue()).decode(), confirmed=True)
+    sdk = Mock()
+    monkeypatch.setattr(lab, "SarvamAI", sdk)
+    monkeypatch.setenv("STUDIO_LIVE_DICTATE", "false")
+
+    def send(**fields):
+        return owner.post(API + "dictate", json={**audio, **fields})
+
+    assert send(language="auto").status_code == 422
+    monkeypatch.setenv("STUDIO_LIVE_DICTATE", "true")
+    for invalid in ("or-IN", "ml", "auto ", "", "zz-IN"):
+        assert send(language=invalid).status_code == 422
+    assert send(language="auto", confirmed=False).status_code == 422
+    assert send(language="auto", mode="translit").status_code == 422
+    sdk.assert_not_called()
+    transcribe = sdk.return_value.dictate.transcribe
+    response = Obj(
+        text="മലയാളം", transcript="മലയാളം", degraded=None, language_code="ml-IN"
+    )
+    transcribe.return_value = response
+    assert send(language="auto").json()["language"] == "ml-IN"
+    assert transcribe.call_args.kwargs["language_code"] == "auto"
+    assert transcribe.call_args.kwargs["mode"] == "transcribe"
+    assert "native script" in transcribe.call_args.kwargs["style"]["rules"]
+    response.language_code = None
+    assert send(language="auto").json()["language"] is None
+    for lang in lab.LANGUAGES:
+        code = "or-IN" if lang == "od-IN" else lang
+        response.language_code = code
+        assert send(language="auto").json()["language"] == lang
+        assert send(language=lang).json()["language"] == lang
+        args = transcribe.call_args.kwargs
+        assert args["language_code"] == code and args["mode"] == "transcribe"
+        assert args["request_options"]["max_retries"] == 0
+    assert send().status_code == 200
+    assert transcribe.call_args.kwargs["mode"] == "codemix"
+    assert "style" not in transcribe.call_args.kwargs
+    assert transcribe.call_count == 25
+
+
+def test_translate_sources_and_independent_confirmation(owner, monkeypatch):
+    from app import lab, preparation
+
+    calls = []
+
+    def translate(text, source, target, key):
+        calls.append((source, target))
+        return "Reference"
+
+    monkeypatch.setattr(preparation, "translate", translate)
+
+    def save(code, text, count):
+        return owner.post(
+            API + "sources", json=dict(language=code, original=text, confirm_calls=count)
+        )
+
+    assert save("xx-IN", "test", 1).status_code == 422
+    assert save("ml-IN", "Malayalam", 1).status_code == 422
+    for code in lab.LANGUAGES:
+        text = preparation.LANGUAGES[code[:2]][1]
+        count = int(code != "en-IN")
+        before = len(calls)
+        assert save(code, text, 1 - count).status_code == 422
+        assert len(calls) == before
+        result = save(code, text, count)
+        assert result.status_code == 200
+        assert len(calls) == before + count
+        if count:
+            assert calls[-1] == (code, "en-IN")
+        row = preparation.one(
+            "select * from study_sources where id=?", result.json()["id"]
+        )
+        assert row["original"] == text
+        assert bool(row["confirmed"]) == (code == "en-IN")

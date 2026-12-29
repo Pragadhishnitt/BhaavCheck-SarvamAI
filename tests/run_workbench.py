@@ -59,9 +59,20 @@ def run():
 
         def call(product, target, invoke):
             assert product == "DICTATE"
-            return SimpleNamespace(
-                text="Edited test note", transcript="raw test note", degraded=None
-            )
+            def transcribe(**params):
+                if target == "review":
+                    return SimpleNamespace(
+                        text="Edited test note", transcript="raw test note", degraded=None
+                    )
+                assert target == "wording" and params["mode"] == "transcribe"
+                return SimpleNamespace(
+                    text="ഇന്ന് മഴ പെയ്യും.",
+                    transcript="ഇന്ന് മഴ പെയ്യും",
+                    language_code="ml-IN",
+                    degraded=None,
+                )
+
+            return invoke(SimpleNamespace(dictate=SimpleNamespace(transcribe=transcribe)))
 
         dictate.preparation.call = call
         seed()

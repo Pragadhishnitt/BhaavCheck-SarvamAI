@@ -8,13 +8,14 @@
 <link rel="stylesheet" href="/static/studio.css">
 <link rel="stylesheet" href="/static/explore.css">
 <script defer src="/static/guest-usage.js"></script>
+<script defer src="/static/explore-tools.js"></script>
 <script defer src="/static/explore.js"></script>
 </head>
 <body>
 <header><div class="wrap top">
 <a class="brand" href="/explore"><img width="35" height="35" alt="" src="/static/icon.svg">BhaavCheck</a>
 <nav aria-label="Studio">
-<a href="#results">Results</a><a href="#research">Research</a><a href="#library">Library</a><a href="#create">Create</a><a href="#scenes">Scenes</a><a href="#findings">Findings</a>
+<a href="#results">Results</a><a href="#emotions">Emotions</a><a href="#research">Research</a><a href="#library">Library</a><a href="#review">Review</a><a href="#create">Create</a><a href="#scenes">Scenes</a><a href="#findings">Findings</a>
 </nav>
 <a class="owner" href="/admin#signin">Owner sign-in ↗</a>
 </div></header>
@@ -29,25 +30,48 @@
 <section id="view-results">
 <div class="grid">
 <article class="panel"><h2>Did listeners hear the intended emotion?</h2>
+<a class="jump" href="#emotions">Compare emotions · Matrix &amp; flow →</a>
 <p id="method"></p><div id="chart"></div>
 <small>Select a row to inspect the evidence. “Can’t tell” stays in the denominator.</small></article>
 <aside class="panel focus" id="detail" aria-live="polite"></aside>
 </div>
 <article class="panel languages"><div class="between"><h2>Participation by language</h2><a href="https://bhaavcheck-progress.vercel.app/" target="_blank" rel="noopener">Public tracker ↗</a></div><p>All completed, cleared sessions. Each session includes several votes.</p><div id="coverage"></div></article>
-<details><summary>Why do participation and emotion totals differ?</summary><p>Participation counts all cleared sessions. Results use complete batches of five per language. Each emotion needs at least 10 votes across 5 sessions. A rate appears only when at least five sessions contributed matches and five contributed other responses. We never treat withheld values as zero.</p></details>
+<details><summary>Which votes count?</summary><p>Results include completed, cleared public sessions. A zero means nobody chose that response for a target with votes. A dash or “No votes” means the target has no eligible judgments. Small samples are preliminary. Research uses stricter support checks.</p></details>
+</section>
+<section id="view-emotions" hidden>
+<article class="panel" id="comparePanel">
+<div class="pair">
+<label>Requested emotion<select id="emotionA"></select></label>
+<label>Compare with<select id="emotionB"></select></label>
+<button class="primary" id="investigatePair">Investigate comparison →</button>
+</div>
+<div id="delta" aria-live="polite"></div>
+</article>
+<article class="panel" id="visuals">
+<div class="between"><div id="chartModes" class="tools"><button data-mode="flow">Response flow</button><button data-mode="matrix">Emotion matrix</button><button data-mode="table">Table</button></div>
+<div class="tools"><button class="link" id="units">Show percentages</button><button class="link" id="png">PNG ↓</button><button class="link" id="svg">SVG ↓</button><button class="link" id="csv">CSV ↓</button></div></div>
+<div id="plot"></div><p id="legend"></p>
+<div id="cellInfo" aria-live="polite"></div><small id="chartScope"></small>
+</article>
+</section>
+<section id="view-review" hidden>
+<p class="notice">Review the public samples in this tab. Flags and notes never change a recording or count as votes.</p>
+<div id="reviewDesk" class="grid"></div>
 </section>
 <section id="view-research" hidden>
 <div class="grid"><article class="panel">
 <div class="kicker">Live · Sarvam 105B</div>
-<h2>Investigate recognition</h2>
+<h2>Investigate recognition</h2><a class="jump" href="#emotions">See emotion matrix &amp; flow →</a>
 <label>Requested emotion<select id="target"></select></label>
+<label>Compare with<select id="against"></select></label>
 <div id="preview"></div>
 <fieldset><legend>Investigation depth</legend>
 <label><input type="radio" name="mode" value="quick" checked> Quick <small>One model response</small></label>
-<label><input type="radio" name="mode" value="deep"> Deep <small>Up to four calls with evidence tools</small></label></fieldset>
+<label><input type="radio" name="mode" value="deep"> Deep <small>Up to four calls with evidence tools</small></label><label><input type="radio" name="mode" value="offline"> Counts only <small>Evidence and Cowork ZIP · no AI call</small></label>
+</fieldset>
 <button id="runGuest" class="primary">Run investigation →</button>
 <p id="running" role="status"></p>
-<small>Uses the host’s credits. Only released counts and study limitations go to Sarvam. No recordings, draft text or notes are sent.</small>
+<small>Quick and Deep use the host’s credits. Only released counts and study limitations go to Sarvam. No recordings, draft text or notes are sent.</small>
 </article><article class="panel" id="answer" aria-live="polite"></article></div>
 </section>
 <section id="view-library" hidden>

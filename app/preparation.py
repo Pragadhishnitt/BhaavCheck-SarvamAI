@@ -103,22 +103,28 @@ def translate(text, source, target, key):
 
 class Source(BaseModel):
     original: str = Field(min_length=1, max_length=500)
-    language: Literal["ta-IN", "en-IN"]
+    language: str
     confirm_calls: int = 0
 
 
 @router.post("/sources")
 def source(data: Source):
     key = uuid4().hex
+    require(data.language in lab.LANGUAGES)
     require(data.original.strip() and not any(c in data.original for c in "<>\n\r"))
+    needs_reference = data.language != "en-IN"
     require(
-        data.confirm_calls == int(data.language == "ta-IN"),
+        data.confirm_calls == int(needs_reference),
         "Confirm the English reference call.",
     )
     reference = data.original
-    if data.language == "ta-IN":
-        require(any("\u0b80" <= x <= "\u0bff" for x in data.original))
-        reference = translate(data.original, "ta-IN", "en-IN", key)
+    if needs_reference:
+        lo, hi = lab.LANGUAGES[data.language]["range"]
+        require(
+            any(lo <= x <= hi and x.isalpha() for x in data.original),
+            "Check that the text uses the selected source language’s script.",
+        )
+        reference = translate(data.original, data.language, "en-IN", key)
     store.write(
         """insert into study_sources(id,original,language,reference_text,confirmed,created_at)
         values(?,?,?,?,?,?)""",

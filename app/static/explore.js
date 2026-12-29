@@ -1,6 +1,8 @@
 'use strict'
 const $ = id => document.getElementById(id)
 const titles = {
+ emotions:['Compare','emotions','See the requested emotion, listener responses and the evidence behind each rate.'],
+ review:['Review','samples','Listen, flag issues and download your own review notes.'],
  results:['Listening','results','Select an emotion to follow the votes behind it.'],
  research:['Research','agent','Test a question against published evidence with Sarvam 105B.'],
  library:['Sample','library','Listen to real takes, review the delivery and try another emotion.'],
@@ -32,7 +34,7 @@ const findings=[],notes={},drafts={}
 const group=()=>data?.results.rows.filter(r=>r.lang===lang)||[]
 const selected=()=>group().find(r=>r.target===target)
 const localClips=()=>samples.filter(c=>c.lang===lang)
-const source='https://bhaavcheck-judges.vercel.app/api/results'
+const source='https://bhaavcheck-studio.vercel.app/api/explore'
 for(const [key,name] of Object.entries(names))$('language').add(new Option(name,key))
 for(const id of ['first','second','styleA','styleB','target']){
  const options=id.startsWith('style')?[...moods,'confused','whisper','shout']:moods
@@ -46,6 +48,9 @@ function view(){
   else a.removeAttribute('aria-current')
  }
  for(const a of document.querySelectorAll('audio'))a.pause()
+ if(page==='review')reviewDesk()
+ if(page==='library')library()
+ $('language').parentElement.hidden=page==='findings'
  const [a,b,c]=titles[page]
  $('title').replaceChildren(a+' ',el('em',b))
  $('subtitle').textContent=c
@@ -58,6 +63,7 @@ function go(where){
  else location.hash=where
 }
 function chooseLanguage(code){
+ compare=''
  lang=code
  $('language').value=lang
  target=group().find(r=>r.recognized!==null&&r.target==='sad')?.target||group().find(r=>r.recognized!==null)?.target||'sad'
@@ -68,6 +74,7 @@ function chooseLanguage(code){
 $('language').onchange=e=>chooseLanguage(e.target.value)
 function selectMood(key){
  target=key
+ if(compare===target)compare=''
  render()
 }
 $('target').onchange=e=>selectMood(e.target.value)
@@ -79,7 +86,7 @@ function drawChart(){
   const r=group().find(x=>x.target===key)
   const b=action('',()=>selectMood(key),'bar')
   const visible=r?.recognized!=null
-  const mark=el(visible?'progress':'small',visible?'':r?'Withheld':'Pending')
+  const mark=el(visible?'progress':'small',visible?'':'No votes')
   if(visible){mark.max=r.votes;mark.value=r.recognized;mark.setAttribute('aria-label',label(key)+' recognition')}
   b.append(label(key),mark,el('span',visible?pct(r):r?r.votes+' votes':'—'))
   b.setAttribute('aria-pressed',key===target)
@@ -88,12 +95,12 @@ function drawChart(){
  box.replaceChildren(el('div',names[lang]+' · '+label(target),'kicker'))
  if(row?.recognized!=null){
   box.append(el('strong',pct(row)),el('h2',row.recognized+' of '+row.votes+' votes matched'),
-   el('p',row.sessions+' sessions contributed. The other '+(row.votes-row.recognized)+' responses include any “Can’t tell” votes.'),
-   action('Investigate with 105B →',()=>go('research'),'primary'))
-  if(row.breakdown)box.append(el('p',Object.entries(row.breakdown).map(([k,n])=>label(k)+' '+n).join(' · ')))
+   el('p',row.sessions+' sessions · '+(row.votes-row.recognized-row.breakdown.unsure)+' different emotion · '+row.breakdown.unsure+' can’t tell.'),
+   row.research_ready?action('Investigate with 105B →',()=>go('research'),'primary'):el('p','Preliminary counts · More sessions needed for research.'))
+  if(row.breakdown)box.append(el('p',Object.entries(row.breakdown).map(([k,n])=>responseLabel(k)+' '+n).join(' · ')))
  }else{
-  box.append(el('h2',row?'Recognition withheld':'Awaiting a public batch'),
-   el('p',row?row.votes+' votes from '+row.sessions+' sessions. Each side needs five sessions before we can show a percentage.':'A group needs at least ten votes across five sessions in released batches. No rate is available yet.'),
+  box.append(el('h2','No votes yet'),
+   el('p','No completed, cleared session has contributed to this emotion yet.'),
    action('Explore Tamil results →',()=>chooseLanguage('ta'),'primary'))
  }
  box.append(action('Hear '+names[lang]+' samples →',()=>go('library'),'link'))
@@ -114,24 +121,32 @@ function render(){
    $('coverage').append(button)
   }
   drawChart()
+  pairView()
+  plotEmotions()
  }else{
   $('chart').textContent='Waiting for live results. You can still explore the sample library.'
   $('detail').replaceChildren(action('Explore samples →',()=>go('library'),'primary'))
  }
  const row=selected()
- const ready=row?.recognized!=null
+ const ready=!!row?.research_ready
+ compare=otherOptions($('against'),target,compare,true)
+ $('against').disabled=!ready||$('against').disabled
  $('preview').replaceChildren(el('b',names[lang]+' · '+label(target)))
  if(ready){
   $('preview').append(el('p',row.recognized+' matches / '+row.votes+' votes from '+row.sessions+' sessions · '+pct(row)),
    el('small','What could affect recognition, and which controlled test should we try next?'))
+  if(compare){
+   const b=rowFor(compare)
+   $('preview').append(el('p',label(compare)+' · '+b.recognized+' / '+b.votes+' votes · '+pct(b)),el('small',difference(row,b)))
+  }
  }else{
-  $('preview').append(el('p',!data?'Waiting for published evidence.':row?'Recognition is withheld for this emotion.':'No published batch yet.'),
+  $('preview').append(el('p',!data?'Waiting for published evidence.':row?pct(row)+' · '+row.recognized+' of '+row.votes+' votes matched. Research needs 10 votes, with at least 5 sessions contributing matches and 5 contributing other answers.':'No eligible votes yet.'),
    action('Try Tamil · Sad →',()=>chooseLanguage('ta')))
  }
  $('runGuest').disabled=!ready||running
- const prior=findings.find(f=>f.language===lang&&f.target===target)
+ const prior=findings.find(f=>f.language===lang&&f.target===target&&f.compare===compare)
  if(prior)showFinding($('answer'),prior)
- else $('answer').replaceChildren(el('h2','What you’ll get'),el('p','A possible explanation, a follow-up experiment and the exact counts the model used.'),
+ else $('answer').replaceChildren(el('h2','What you’ll get'),el('p','Every result includes a Cowork ZIP, redacted JSON, public reproduction file, evidence JSON and research brief.'),el('p','A possible explanation, a follow-up experiment and the exact counts the model used.'),
   el('h3','Evidence rules'),el('p','The server checks every citation against the evidence supplied to the model. A hypothesis is a suggestion to test. Votes alone cannot establish a cause.'),
   el('p','Sessions can include multiple judgments. Individual answers and private recordings stay outside this investigation.'))
 }
@@ -155,19 +170,31 @@ $('reload').onclick=refresh
 setInterval(()=>{if(!document.hidden&&!running)refresh()},30000)
 function showFinding(box,f){
  const row=f.evidence.get_emotion_breakdown[0]
- const name=names[f.language]+' · '+label(f.target)
- const text=row.recognized+' of '+row.votes+' votes matched ('+pct(row)+') across '+row.sessions+' sessions.'
- box.replaceChildren(el('div',f.model+' · '+label(f.mode)+' · '+f.calls+' call'+(f.calls===1?'':'s'),'kicker'),
+ const {cowork,redacted,total,...evidenceFile}=f
+ const name=names[f.language]+' · '+label(f.target)+(f.compare?' vs '+label(f.compare):'')
+ let text=label(f.target)+' · '+row.recognized+' of '+row.votes+' votes matched ('+pct(row)+') across '+row.sessions+' sessions.'
+ if(f.compare){
+  const b=f.evidence.get_confusion_matrix[1]
+  text+=' '+label(b.target)+' · '+b.recognized+' of '+b.votes+' votes matched ('+pct(b)+') across '+b.sessions+' sessions. '+difference(row,b)
+ }
+ box.replaceChildren(el('div',f.mode==='offline'?'Counts only · No AI call':f.model+' · '+label(f.mode)+' · '+f.calls+' call'+(f.calls===1?'':'s'),'kicker'),
    el('h2',name),el('p',text),el('b','Possible explanation'),el('p',f.hypothesis),el('b','Next experiment'),el('p',f.experiment),
    el('small','Frozen '+date(f.captured)+' · '+f.snapshot))
+ box.append(exportOptions(f))
+ const verify=el('details','')
+ verify.append(el('summary','Verify counts ↗'))
+ for(const item of f.redacted.matrix){
+  verify.append(el('p',label(item.target)+' · '+(item.correct==null?'Below research minimum':item.correct+' / '+item.votes+' = '+(100*item.correct/item.votes).toFixed(1)+'%')+' · '+item.sessions+' sessions'))
+ }
+ box.append(verify)
  for(const [tool,items] of Object.entries(f.evidence)){
   for(const item of items){
-   if(f.refs.includes(item.ref))box.append(fold(item.ref+' · '+tool.replaceAll('_',' '),item))
+   if(f.refs.includes(item.ref))box.append(fold(item.ref+' · '+(item.target?label(item.target)+' recognition':tool.replaceAll('_',' ')),item))
   }
  }
- box.append(fold('Inspect evidence supplied to the model',{method:f.method,language:f.language,tools:f.tools,evidence:f.evidence,source}),
+ box.append(fold(f.mode==='offline'?'Inspect published inputs':'Inspect evidence supplied to the model',{method:f.method,language:f.language,tools:f.tools,evidence:f.evidence,source}),
   action('Open draft in Create →',()=>{chooseLanguage(f.language);editDraft(f.target,f.experiment,null,f.design);go('create')},'primary'),el('br',''),
-  action('Evidence JSON ↓',()=>download(f.language+'-'+f.target+'.json',{source,...f})),
+  action('Evidence JSON ↓',()=>download(f.language+'-'+f.target+'.json',{source,...evidenceFile})),
   action('Research brief ↓',()=>download('brief.md',['# '+name,text,'Hypothesis — '+f.hypothesis,'Next experiment — '+f.experiment,'Snapshot '+f.snapshot+' · '+f.captured,source,JSON.stringify(f.evidence,null,2)].join('\n\n'))))
 }
 function historyView(){
@@ -182,10 +209,10 @@ function historyView(){
 }
 $('runGuest').onclick=async()=>{
  if(running||selected()?.recognized==null)return
- const input={language:lang,target,mode:document.querySelector('input[name=mode]:checked').value,snapshot:data.snapshot}
+ const input={language:lang,target,compare,mode:document.querySelector('input[name=mode]:checked').value,snapshot:data.snapshot}
  running=true
  $('runGuest').disabled=true
- $('running').textContent='Checking evidence with Sarvam 105B… You can explore another tab while this runs.'
+ $('running').textContent=input.mode==='offline'?'Preparing evidence…':'Checking evidence with Sarvam 105B… You can explore another tab while this runs.'
  try{
   const res=await fetch('/api/explore/research',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Action':'investigate'},body:JSON.stringify(input)})
   const f=await res.json()
@@ -198,6 +225,7 @@ $('runGuest').onclick=async()=>{
  finally{running=false;render();guestUsage()}
 }
 function library(){
+ if(page==='review')reviewDesk()
  const box=$('clips')
  for(const player of box.querySelectorAll('audio'))player.pause()
  box.replaceChildren()
@@ -211,11 +239,12 @@ function library(){
   const note=el('textarea','')
   note.rows=2;note.maxLength=2000;note.placeholder='What did you hear?'
   note.value=notes[clip.file]||''
-  note.oninput=()=>{notes[clip.file]=note.value}
+  note.oninput=()=>{notes[clip.file]=note.value;const review=states.get(clip.file);if(review)review.done=false}
   const wrap=el('label','Local review note');wrap.append(note)
   card.append(el('div',names[lang]+' · '+label(clip.target)+' · Take '+clip.take_no,'kicker'),text,
    el('p',clip.voice+' · '+clip.duration.toFixed(1)+' s'),player,wrap,
    action('Save note ↓',()=>download('review.json',{...clip,note:note.value})),
+   action('Review →',()=>guestReview(clip)),
    action('Try in Create →',()=>{editDraft(clip.target,'',clip.sentence);go('create')}))
   box.append(card)
  }
@@ -280,6 +309,7 @@ function preview(edited=false){
  $('saveScene').onclick=()=>download(lang+'-scene.json',{language:lang,turns})
 }
 for(const k of [...controls,'placement'])$(k).oninput=()=>preview(true)
+installTools()
 view()
 historyView()
 render()

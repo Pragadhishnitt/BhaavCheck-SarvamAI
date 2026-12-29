@@ -159,6 +159,7 @@ const creationQueue=(()=>{
   $('#draftInfo').hidden=!chosen
   $('#draftPlan').hidden=!chosen?.pending_creation||chosen.stale||chosen.needs_changes
   $('#language').disabled=$('#sentence').readOnly=!!chosen
+  $('#sentenceVoice').hidden=!!chosen
   $('#sample').hidden=!!chosen||$('#language').value!=='ta-IN'
   if(!chosen)return
   $('#reviewTranslation').hidden=chosen.stale||chosen.native_reviewed||chosen.needs_changes

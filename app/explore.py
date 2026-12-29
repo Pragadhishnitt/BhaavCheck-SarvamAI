@@ -1,13 +1,12 @@
-"""Guest Studio reads the same two releases as anonymous dashboard visitors."""
+"""Aggregate-only guest results from completed, cleared public study cohorts."""
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from time import monotonic
 
+from app import research, store
 from app.evidence import digest
-
-import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
@@ -26,70 +25,63 @@ LANGUAGES = {
     "pa": "Punjabi",
     "od": "Odia",
 }
-EMOTIONS = ("happy", "sad", "angry", "fear", "neutral")
-SOURCES = {
-    "progress": "https://bhaavcheck-progress.vercel.app/api/results",
-    "public_results": "https://bhaavcheck-judges.vercel.app/api/results",
-}
+EMOTIONS = research.LABELS[:-1]
 _lock = asyncio.Lock()
 _cached = None
 _expires = 0
 
 
-def count(value, minimum=0):
-    if type(value) is not int or value < minimum:
-        raise ValueError
-    return value
+def aggregate_rows():
+    """Capture both admission methods in a single SQL statement."""
+    queries = [
+        research.eligible_query(self_reported=method, emotion_counts=True)
+        for method in (False, True)
+    ]
+    sql = " union all ".join(
+        f"select {int(method)} as admission, grouped.* from ({query}) grouped"
+        for method, (query, _) in enumerate(queries)
+    )
+    return store.rows(sql, *(arg for _, args in queries for arg in args))
 
 
-def project(payload, mode):
-    """Never relay raw JSON, saved work or a report that has switched to private mode."""
-    if payload["mode"] != mode or mode not in SOURCES:
-        raise ValueError
-    captured = datetime.fromisoformat(payload["captured"])
-    if captured.tzinfo is None:
-        raise ValueError
+def project_counts(rows):
+    captured = datetime.now(timezone.utc).isoformat()
+    totals = {k: dict(lang=k, votes=0, sessions=0) for k in LANGUAGES}
+    results = []
     seen = set()
-    rows = []
-    for row in payload["rows"]:
-        lang = row["lang"]
-        results = mode == "public_results"
-        target = row["target"] if results else ""
-        key = (lang, target)
-        if lang not in LANGUAGES or key in seen or (results and target not in EMOTIONS):
-            raise ValueError
-        seen.add(key)
-        votes = count(row["votes"], 10 if results else 0)
-        sessions = count(row["sessions"], 5 if results else 0)
-        if sessions > votes:
-            raise ValueError
-        item = dict(lang=lang, votes=votes, sessions=sessions)
-        if results:
-            correct = row["recognized"]
-            if correct is not None and count(correct, 5) > votes - 5:
-                raise ValueError
-            breakdown = row.get("breakdown") if correct is not None else None
-            if breakdown is not None:
-                if (
-                    not set(breakdown) <= {*EMOTIONS, "unsure"}
-                    or sum(count(n, 5) for n in breakdown.values()) != votes
-                    or breakdown.get(target) != correct
-                ):
-                    raise ValueError
-            item.update(target=target, recognized=correct, breakdown=breakdown)
-        rows.append(item)
-    if mode == "progress" and len(rows) != len(LANGUAGES):
-        raise ValueError
-    return dict(captured=captured.isoformat(), rows=rows)
-
-
-async def fetch(mode):
-    async with httpx.AsyncClient(
-        timeout=7, trust_env=False, follow_redirects=False
-    ) as client:
-        response = await client.get(SOURCES[mode])
-        response.raise_for_status()
-        return project(response.json(), mode)
+    for row in rows:
+        lang, target = row["lang"], row["target"]
+        if lang not in LANGUAGES or row["admission"] != int(lang in research.SELF_REPORT_LANGUAGES):
+            continue
+        if (lang, target) in seen:
+            raise ValueError("Unexpected duplicate group")
+        seen.add((lang, target))
+        votes, sessions = row["votes"], row["sessions"]
+        cells = {key: row[key] for key in research.LABELS}
+        if (
+            any(type(n) is not int or n < 0 for n in (votes, sessions, *cells.values()))
+            or not 1 <= sessions <= votes
+            or sum(cells.values()) != votes
+        ):
+            raise ValueError("Inconsistent aggregate")
+        if target is None:
+            totals[lang] = dict(lang=lang, votes=votes, sessions=sessions)
+            continue
+        if target not in EMOTIONS:
+            raise ValueError("Unknown target")
+        supported = votes >= 10 and sessions >= 5
+        results.append(dict(
+            lang=lang, target=target, sessions=sessions, votes=votes,
+            recognized=cells[target], breakdown=cells,
+            research_ready=supported and row["matched_sessions"] >= 5 and row["other_sessions"] >= 5,
+        ))
+    results.sort(key=lambda r: (r["lang"],r["target"]))
+    return dict(
+        languages=LANGUAGES,
+        progress=dict(captured=captured,rows=list(totals.values())),
+        results=dict(captured=captured,rows=results),
+        snapshot=digest(results),
+    )
 
 
 @router.get("/explore")
@@ -103,17 +95,9 @@ async def report():
     async with _lock:
         if monotonic() >= _expires:
             try:
-                progress, results = await asyncio.gather(
-                    fetch("progress"), fetch("public_results")
-                )
-                _cached = dict(
-                    languages=LANGUAGES,
-                    progress=progress,
-                    results=results,
-                    snapshot=digest(results["rows"]),
-                )
+                _cached = project_counts(await asyncio.to_thread(aggregate_rows))
                 _expires = monotonic() + 25
-            except (httpx.HTTPError, KeyError, TypeError, ValueError, OverflowError):
+            except (KeyError, TypeError, ValueError, OverflowError):
                 _cached = None
                 _expires = monotonic() + 5
         if _cached is None:

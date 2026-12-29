@@ -57,7 +57,8 @@ def eligible(scene=None, *, self_reported=False):
 
 
 def eligible_query(
-    scene=None, *, self_reported=False, extended=False, language="all", counts=False
+    scene=None, *, self_reported=False, extended=False, language="all", counts=False,
+    emotion_counts=False,
 ):
     prefix = (
         "public-self-"
@@ -90,6 +91,18 @@ def eligible_query(
         else f"""{extra} v.*,l.first_language,l.device,l.voice_professional,l.study_language,
         c.intended_emotion,e.language,e.voice,e.sentence,d.pair_group,d.sentence_count"""
     )
+    if emotion_counts:
+        # Same cohort as the owner report. Only aggregate fields leave PostgreSQL.
+        columns = """
+        l.study_language as lang, c.intended_emotion as target,
+        count(*) as votes, count(distinct v.listener_id) as sessions,
+        count(distinct case when v.heard_emotion=c.intended_emotion then v.listener_id end) as matched_sessions,
+        count(distinct case when v.heard_emotion<>c.intended_emotion then v.listener_id end) as other_sessions,
+        """ + ", ".join(
+            f"count(*) filter (where v.heard_emotion='{key}') as {key}"
+            for key in LABELS
+        )
+        joins = "join study_publications published on published.language=l.study_language"
     sql = f"""select {columns} from votes v join listeners l on l.id=v.listener_id join clips c on c.id=v.clip_id
         join experiments e on e.id=c.experiment_id
         left join experiment_details d on d.experiment_id=e.id
@@ -102,7 +115,11 @@ def eligible_query(
     if language != "all":
         sql += " and l.study_language=?"
         args += (language,)
-    if counts:
+    if emotion_counts:
+        sql += """ group by grouping sets (
+            (l.study_language, c.intended_emotion), (l.study_language)
+        )"""
+    elif counts:
         sql += " group by l.study_language"
     return sql, args
 

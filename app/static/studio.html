@@ -74,7 +74,7 @@
 <div class="panel">
 <div class="between"><label for="sentence">Study sentence</label><small id="length"></small></div>
 <textarea id="sentence" required rows="3" lang="ta" placeholder="தமிழில் ஒரு வாக்கியத்தை எழுதுங்கள்…"></textarea>
-<div class="between"><small>Use the selected script · one line</small><button type="button" id="sample" class="link">Use sample ↗</button></div>
+<div class="between wordingTools"><div id="sentenceVoice"></div><button type="button" id="sample" class="link">Use sample ↗</button></div>
 <div class="fields">
 <label>Language<select id="language"><option value="ta-IN">Tamil · தமிழ்</option></select></label>
 <label>Voice plan<select id="voicePlan"><option value="pair">Compare two voices</option><option value="mix">Pairs by emotion</option><option value="single">Single voice</option></select></label>
@@ -122,7 +122,8 @@
 <h2>Source and English reference</h2>
 <p>For direct native entry, use Create. Translation is optional.</p>
 <label>Source language<select id="sourceLang"><option value="en-IN">English</option><option value="ta-IN">Tamil</option></select></label>
-<textarea id="sourceText" rows="2" maxlength="500" placeholder="One untagged line"></textarea>
+<textarea id="sourceText" aria-label="Source text" rows="2" maxlength="500" placeholder="One untagged line"></textarea>
+<div id="sourceVoice"></div>
 <button class="primary" id="addSource">Save source</button>
 <label>Saved lines<select id="sources"></select></label><p id="original"></p>
 <div id="referenceBox" hidden><label>English reference<textarea rows="2" id="englishRef"></textarea></label>

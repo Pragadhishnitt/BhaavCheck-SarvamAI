@@ -8,6 +8,8 @@ Listen to a voice without seeing the intended emotion. What do you hear?</p>
 
 <p align="center">
   <a href="https://bhaavcheck-voting.vercel.app/languages"><strong>🎧 Start listening</strong></a> &nbsp; · &nbsp;
+  <a href="https://bhaavcheck-studio.vercel.app/explore"><strong>Explore Studio</strong></a> &nbsp; · &nbsp;
+  <a href="#how-bhaavcheck-uses-sarvam">Sarvam tools</a> &nbsp; · &nbsp;
   <a href="#local-setup">Local setup</a> &nbsp; · &nbsp;
   <a href="docs/studio.md">Studio guide</a> &nbsp; · &nbsp;
   <a href="docs/voting.md">How voting works</a>
@@ -16,6 +18,8 @@ Listen to a voice without seeing the intended emotion. What do you hear?</p>
 ---
 
 BhaavCheck tests how well Sarvam’s latest TTS model conveys emotion. Listeners hear a recording without seeing the requested emotion. Their votes show which feelings come through consistently and which ones get mistaken for each other.
+
+**[Explore the live study](https://bhaavcheck-studio.vercel.app/explore#emotions)** without signing in. Select Hindi, open the emotion matrix and follow the Sad row to the Fear column. Compare recognition rates, try a review and export a research package. To contribute a blind vote, do that before seeing the labeled examples. [Judge walkthrough](docs/hosted-studio.md#judge-walkthrough)
 
 ## Try a round
 
@@ -35,6 +39,27 @@ Each round has **15 different recordings**. You may hear the same words more tha
 
 Know another language? Select **Try another language** after your last vote. If you helped prepare or review a language, please skip its public round.
 
+## How BhaavCheck uses Sarvam
+
+Imagine asking a voice to say “I’m really happy today” with sadness. **Prism** checks what the words suggest. **Saaras** helps check whether the voice said those words. **Listeners** tell us which emotion they heard. These are three different measurements.
+
+The table follows the owner Studio workflow. Each tool name links to its implementation.
+
+| Sarvam tool | Where to find it | What it does |
+| --- | --- | --- |
+| [Dictate](app/dictate.py) | **Create** or **Languages → Translate → Dictate** | Detects the spoken language and returns editable text. Studio checks the script before insertion. In **Review** and **Results → Research Agent**, Dictate also captures private reviewer notes. |
+| [Mayura / Sarvam Translate](app/preparation.py#L88) | **Languages → Translate** | Creates an English reference for a non-English source. After approval, translates the reference into selected languages and back into English so reviewers can spot changes in meaning. |
+| [Sarvam Prism](app/preparation.py#L333) | **Create → Study controls → Check wording with Prism** | Estimates which emotion the sentence alone suggests. The check uses the words without the audio or requested emotion, so a tester can spot wording that may influence listeners. |
+| [Sarvam’s latest TTS model](app/studio.py#L420) | **Create → Preview speech requests → Review &amp; generate** | Generates repeated takes with the chosen voices, emotions and cue placement. Each take keeps its request trace in the private Library. [Scenes](app/scenes.py) also uses speech generation for dialogue. |
+| [Saaras v4](app/studio.py#L524) | **Create → Transcribe each take** or **Review → Transcript &amp; recording details → Transcribe** | Transcribes a generated clip verbatim. Studio compares the transcript with the script and flags possible missing or extra words for a reviewer to check by ear. |
+| [Sarvam 105B for scenes](app/scenes.py#L39) | **Scenes → Suggest speakers &amp; emotions** | Proposes speakers and emotions for each line. The owner can edit the plan, choose voices and stitch selected takes. Scene responses stay outside the listening study. |
+| [Sarvam 105B for research](app/research_agent/harness.py) | **Results → Emotions → Investigate this pattern** | Uses [evidence calculated by Studio](app/evidence.py) to propose explanations and a controlled follow-up. Quick allows one model call and Deep up to four. **Verify counts** opens the evidence behind a finding. |
+| [Cowork handoff](app/research_agent/routes.py#L370) | **Results → Findings → Use this finding → Cowork package** | Exports a ZIP with evidence tables, methodology, a proposed experiment and review instructions. Extract it and open `START-HERE.md`. You decide which reviewed files to share with Cowork. Downloading the ZIP sends nothing. |
+
+**Try it without signing in.** In [Explore Studio](https://bhaavcheck-studio.vercel.app/explore#emotions), compare two emotions in one language, choose **Investigate comparison** and use **Counts only** for a report and Cowork export without an AI call. Live Quick and Deep investigations use the host’s credits and [published evidence](app/guest_research.py). Guest reviews and drafts stay separate from the owner’s records.
+
+For your own installation, see [voice input](docs/studio.md#dictate-a-sentence), [live generation](docs/studio.md#generate-real-speech) and [research controls](docs/workbench.md#provider-and-privacy-controls).
+
 ## What the votes tell us
 
 | Mode | What listeners hear | How votes are used |
@@ -45,6 +70,14 @@ Know another language? Select **Try another language** after your last vote. If 
 If 7 of 10 eligible votes match the requested emotion, recognition is **70%**, even if the other three listeners chose **Can’t tell**. Only completed, cleared public study rounds count. [See how to interpret the results](docs/studio.md#read-the-results).
 
 [Follow one vote through the code](docs/voting.md) to see how the player avoids repeated takes, delivers private audio and recovers from a dropped connection.
+
+## Speak a study sentence
+
+In the owner Studio, open **Create** or **Languages → Translate** and choose **Dictate**. Speak for up to 30 seconds, stop and listen back. Choose **Transcribe** and confirm one paid [Sarvam Dictate](https://docs.sarvam.ai/api-reference/dictate/clip) request. Automatic detection covers the 11 study languages.
+
+For example, speak Malayalam even if the form currently shows Tamil. Check for **Detected Malayalam · മലയാളം** and review the words, such as **ഇന്ന് എനിക്ക് ഒരുപാട് സന്തോഷമുണ്ട്.** Choose **Insert Malayalam text** to update the language and wording together. You can edit the transcript first. If the language is wrong, choose the spoken language and confirm a retry on the same audio. Each retry costs one call.
+
+The microphone only captures wording. Translation, speech generation and publication are separate actions. A fresh owner installation needs a private Sarvam API key, live Dictate enabled and browser microphone access. [Setup and privacy](docs/studio.md#dictate-a-sentence)
 
 ## V4 research workbench
 
